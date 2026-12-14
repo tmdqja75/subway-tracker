@@ -36,7 +36,7 @@ function installPushSupport(permission: NotificationPermission = "default") {
   const requestPermission = vi.fn().mockResolvedValue("granted");
   Object.defineProperty(window.navigator, "serviceWorker", {
     configurable: true,
-    value: { register: vi.fn().mockResolvedValue(registration) },
+    value: { register: vi.fn().mockResolvedValue(registration), getRegistration: vi.fn().mockResolvedValue(registration) },
   });
   Object.defineProperty(window, "PushManager", { configurable: true, value: class PushManager {} });
   Object.defineProperty(window, "Notification", {
@@ -113,8 +113,10 @@ describe("NotificationSettings", () => {
     expect(denied.requestPermission).not.toHaveBeenCalled();
     cleanup();
 
-    installPushSupport();
+    const enabled = installPushSupport("granted");
+    enabled.registration.pushManager.getSubscription.mockResolvedValue(enabled.subscription);
     mockServer(undefined, { enabled: true });
+    vi.mocked(registerNotificationSubscription).mockResolvedValue({ enabled: true });
     render(<NotificationSettings />);
     expect(await screen.findByText("알림이 켜져 있어요.")).toBeVisible();
     cleanup();
@@ -148,9 +150,10 @@ describe("NotificationSettings", () => {
   });
 
   it("unsubscribes the browser subscription before deleting its matching server endpoint", async () => {
-    const { registration, subscription } = installPushSupport();
+    const { registration, subscription } = installPushSupport("granted");
     registration.pushManager.getSubscription.mockResolvedValue(subscription);
     mockServer(undefined, { enabled: true });
+    vi.mocked(registerNotificationSubscription).mockResolvedValue({ enabled: true });
     vi.mocked(unsubscribeNotification).mockResolvedValue({ ok: true });
     render(<NotificationSettings />);
 
@@ -165,6 +168,59 @@ describe("NotificationSettings", () => {
     expect(subscription.unsubscribe.mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(unsubscribeNotification).mock.invocationCallOrder[0],
     );
+  });
+
+  it("allows another device to subscribe even when the server already has a subscription", async () => {
+    installPushSupport("granted");
+    mockServer(undefined, { enabled: true });
+    vi.mocked(registerNotificationSubscription).mockResolvedValue({ enabled: true });
+    render(<NotificationSettings />);
+    const toggle = await screen.findByRole("switch", { name: "도착 알림" });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(toggle);
+    await waitFor(() => expect(registerNotificationSubscription).toHaveBeenCalledOnce());
+    expect(await screen.findByText("알림이 켜져 있어요.")).toBeVisible();
+  });
+
+  it("restores this device's existing subscription on the server after data loss", async () => {
+    const { registration, subscription } = installPushSupport("granted");
+    registration.pushManager.getSubscription.mockResolvedValue(subscription);
+    mockServer(undefined, { enabled: false });
+    vi.mocked(registerNotificationSubscription).mockResolvedValue({ enabled: true });
+    render(<NotificationSettings />);
+    expect(await screen.findByText("알림이 켜져 있어요.")).toBeVisible();
+    expect(registerNotificationSubscription).toHaveBeenCalledWith({
+      endpoint: subscription.endpoint,
+      keys: { p256dh: "browser-public-key", auth: "browser-auth" },
+    }, expect.any(AbortSignal));
+  });
+
+  it("reports an error if an existing subscription cannot be restored", async () => {
+    const { registration, subscription } = installPushSupport("granted");
+    registration.pushManager.getSubscription.mockResolvedValue(subscription);
+    mockServer();
+    vi.mocked(registerNotificationSubscription).mockRejectedValue(new Error("offline"));
+    render(<NotificationSettings />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("offline");
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+  });
+
+  it("replaces only this device's subscription after the server key changes", async () => {
+    const { registration, subscription } = installPushSupport("granted");
+    const oldSubscription = { ...subscription, options: { applicationServerKey: new Uint8Array([1, 2]).buffer } };
+    registration.pushManager.getSubscription.mockResolvedValue(oldSubscription);
+    mockServer();
+    vi.mocked(registerNotificationSubscription).mockResolvedValue({ enabled: true });
+    vi.mocked(unsubscribeNotification).mockResolvedValue({ ok: true });
+    render(<NotificationSettings />);
+    const toggle = await screen.findByRole("switch", { name: "도착 알림" });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(registerNotificationSubscription).not.toHaveBeenCalled();
+    fireEvent.click(toggle);
+    expect(await screen.findByText("알림이 켜져 있어요.")).toBeVisible();
+    expect(oldSubscription.unsubscribe).toHaveBeenCalledOnce();
+    expect(unsubscribeNotification).toHaveBeenCalledWith(oldSubscription.endpoint, expect.any(AbortSignal));
+    expect(registration.pushManager.subscribe).toHaveBeenCalledOnce();
   });
 
   it("aborts the status request on unmount and ignores late settlement", async () => {

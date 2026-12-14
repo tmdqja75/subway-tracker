@@ -247,6 +247,21 @@ def test_push_subscription_upsert_refreshes_without_logging_secrets(tmp_path: Pa
     )
 
 
+def test_multiple_device_subscriptions_survive_reopen_and_delete_independently(tmp_path: Path):
+    path = tmp_path / "tracker.db"
+    db = Database(path)
+    db.upsert_push_subscription("https://push.example/one", "key-one", "auth-one")
+    db.upsert_push_subscription("https://push.example/two", "key-two", "auth-two")
+    db.conn.close()
+
+    reopened = Database(path)
+    assert len(reopened.list_push_subscriptions()) == 2
+    assert len(reopened.claim_journey_leg_notification(42, 0)) == 2
+    assert reopened.delete_push_subscription("https://push.example/one") is True
+    assert [row["endpoint"] for row in reopened.list_push_subscriptions()] == ["https://push.example/two"]
+    reopened.conn.close()
+
+
 def test_notification_claim_is_one_time_and_snapshots_current_subscriptions(tmp_path: Path, monkeypatch):
     db = Database(tmp_path / "tracker.db")
     monkeypatch.setattr(db_mod.time, "time", lambda: 100)
