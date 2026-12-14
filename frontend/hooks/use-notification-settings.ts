@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   getNotificationConfig,
-  getNotificationSubscriptionStatus,
   registerNotificationSubscription,
   unsubscribeNotification,
 } from "../lib/api";
@@ -59,6 +58,14 @@ function subscriptionPayload(subscription: PushSubscription): WebPushSubscriptio
   return { endpoint, keys: { p256dh, auth } };
 }
 
+function matchesServerKey(subscription: PushSubscription, publicKey: string): boolean {
+  const storedKey = subscription.options?.applicationServerKey;
+  if (!storedKey) return true;
+  const expected = urlBase64ToUint8Array(publicKey);
+  const actual = new Uint8Array(storedKey);
+  return actual.length === expected.length && actual.every((byte, index) => byte === expected[index]);
+}
+
 function actionError(error: unknown): string {
   return error instanceof Error && error.message ? error.message : "알림 설정을 변경하지 못했어요.";
 }
@@ -110,13 +117,20 @@ export function useNotificationSettings() {
           return;
         }
 
-        const subscription = await getNotificationSubscriptionStatus(controller.signal);
-        if (!canUpdate()) return;
         if (window.Notification.permission === "denied") {
           setState({ phase: "permission_denied", error: null });
           return;
         }
-        setState({ phase: subscription.enabled ? "enabled" : "disabled", error: null });
+        const registration = await navigator.serviceWorker.getRegistration("/");
+        if (!canUpdate()) return;
+        const subscription = await registration?.pushManager.getSubscription();
+        if (!canUpdate()) return;
+        if (window.Notification.permission !== "granted" || !subscription || !matchesServerKey(subscription, config.public_key)) {
+          setState({ phase: "disabled", error: null });
+          return;
+        }
+        await registerNotificationSubscription(subscriptionPayload(subscription), controller.signal);
+        if (canUpdate()) setState({ phase: "enabled", error: null });
       } catch (error: unknown) {
         if (!canUpdate()) return;
         setState({ phase: "error", error: actionError(error) });
@@ -157,8 +171,16 @@ export function useNotificationSettings() {
 
       const registration = await navigator.serviceWorker.register("/service-worker.js");
       if (!canUpdate()) return;
-      const existing = await registration.pushManager.getSubscription();
+      let existing = await registration.pushManager.getSubscription();
       if (!canUpdate()) return;
+      if (existing && !matchesServerKey(existing, config.public_key)) {
+        const oldEndpoint = existing.endpoint;
+        if (!await existing.unsubscribe()) throw new Error("기존 알림 구독을 해제하지 못했어요.");
+        if (!canUpdate()) return;
+        await unsubscribeNotification(oldEndpoint, controller.signal);
+        if (!canUpdate()) return;
+        existing = null;
+      }
       const browserSubscription = existing ?? await registration.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: urlBase64ToUint8Array(config.public_key),
@@ -189,7 +211,7 @@ export function useNotificationSettings() {
         throw new Error("브라우저 구독 정보를 찾을 수 없어요. 다시 확인해 주세요.");
       }
       const endpoint = browserSubscription.endpoint;
-      await browserSubscription.unsubscribe();
+      if (!await browserSubscription.unsubscribe()) throw new Error("브라우저 알림 구독을 해제하지 못했어요.");
       if (!canUpdate()) return;
       await unsubscribeNotification(endpoint, controller.signal);
       if (canUpdate()) setState({ phase: "disabled", error: null });

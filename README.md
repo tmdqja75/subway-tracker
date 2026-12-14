@@ -134,6 +134,12 @@ the only place that requests permission. Web Push needs HTTPS, a Safari Home
 Screen-installed app, and iOS/iPadOS 16.4+. Tapping an alert focuses or opens
 the active journey app; this version does not set an app-icon badge.
 
+Enable the control separately on every device or browser installation. Its
+state reflects that device's subscription, not other devices. Opening the app
+re-registers an existing local subscription with the server, without requesting
+permission again. If its subscription is missing or uses an older VAPID key,
+turn the control on again. Each registered device receives eligible alerts.
+
 Set all three VAPID values in `.env` to enable delivery. Generate and rotate a
 new pair together with `uv run vapid --gen --json`; never commit the private
 key or log Push subscription endpoints/encryption keys. Permit outbound HTTPS
@@ -150,6 +156,12 @@ The tracker durably claims one non-blocking delivery attempt per eligible
 Bus, train, and ferry legs are excluded. Realtime alerts follow departure from
 the penultimate station; timer/fallback tracking uses the equivalent boundary.
 Push acceptance is an attempt, not proof iOS displayed an alert.
+
+Keep `./data`, the VAPID key pair, and the exact HTTPS origin (including port)
+stable across redeployments. A new origin or lost browser data requires setup
+again on the affected device. After key rotation, each device must open the app
+and re-enable notifications; other devices' subscriptions are not removed.
+Re-registration happens when the app is opened, not while it remains closed.
 
 For manual HTTPS iPhone acceptance: install/open the app from Home Screen, tap
 **알림 설정** and grant permission, test realtime/timer/transfer legs for exactly

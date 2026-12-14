@@ -116,6 +116,14 @@ tap. The browser may receive the VAPID public key, but never the private key or
 subscription endpoint/encryption keys. The Service Worker must focus an
 existing same-origin client or open `/` after a notification click.
 
+Notification state is per browser installation: inspect its service-worker
+subscription, not the legacy server-wide status endpoint. On load, upsert an
+existing granted subscription to recover missing server state; do not prompt
+or create a subscription without a tap. A detectable VAPID key mismatch is
+shown disabled and replaced only on a tap. Unsubscribe only that endpoint.
+Preserve the SQLite bind mount, VAPID key pair and HTTPS origin on redeploy;
+rotation or lost browser storage requires re-enabling on each affected device.
+
 FastAPI owns eligibility and atomically claims `(journey_id, leg_idx)` before
 non-blocking delivery, snapshotting subscriptions and preserving retry state
 across restart. Alert only `mode == "SUBWAY"` legs with at least two stations:
