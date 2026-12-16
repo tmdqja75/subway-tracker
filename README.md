@@ -17,6 +17,8 @@ frontend served from the same app in production.
 | Seoul realtime station arrival (`realtimeStationArrival`, same key) | "closest approaching trains" picker |
 | Station master CSV (OA-21232) | station-name autocomplete + geocoding search endpoints |
 | Reitti `POST /api/v1/ingest/owntracks` | final trace upload (one OwnTracks point per request; deduped by timestamp, so retries are safe) |
+| FlightAware AeroAPI `GET /flights/{ident}`, `/flights/{id}/track` | optional flight logging: look up a flight you took and fetch its recorded track (billed per call, about $0.017 per flight) |
+| Reitti `POST /api/v1/ingest/overland`, `POST /api/v2/workbench/commit` | flight logging: push a flight track to the `flight` device in one batch, then stitch it into the main timeline |
 
 ## Setup
 
@@ -299,6 +301,45 @@ persist outside the container.
   backend's `push_failed` snapshot; reload to return to the retained transfer
   and retry it. Starting a different journey follows the single-active-journey
   rule and cancels the prior failed journey.
+
+## Flight logging (optional)
+
+Logs the path of a flight you took into Reitti, replacing the phone's points
+between takeoff and touchdown. The phone's taxi and gate points stay.
+
+Setup:
+
+1. In Reitti, create a device named `flight` (Settings → Devices) and copy its
+   API token and device id.
+2. Set `AEROAPI_KEY` (FlightAware AeroAPI, Personal tier), `REITTI_FLIGHT_TOKEN`,
+   `REITTI_FLIGHT_DEVICE_ID` and, if your phone is not device 1,
+   `REITTI_DEFAULT_DEVICE_ID`. Until the first three are set, `/api/flights*`
+   returns 503.
+3. Make an iOS Shortcut (one menu is enough) that calls these endpoints over the
+   tailnet and shows the reply's `message`:
+
+| Step | Request | Result |
+|---|---|---|
+| Log | `POST /api/flights {"number": "KE17", "date": "2026-12-14", "time": "14:30"}` (`time` optional; origin-local) | `review`, or `needs_choice` with `candidates` |
+| Choose | `POST /api/flights/{id}/choose {"fa_flight_id": "..."}` | `review` |
+| Send | `POST /api/flights/{id}/push` | `pushed`: points are on the `flight` device; check them in Reitti's Workbench |
+| Commit | `POST /api/flights/{id}/commit` (60 s or more after Send) | `committed`: stitched into the main timeline |
+| Undo | `POST /api/flights/{id}/undo` | back to `pushed`; the phone's points return |
+| Delete | `DELETE /api/flights/{id}` (only before Send) | record removed |
+
+Errors come back as `{"detail": {"reason", "message"}}`.
+
+Limits:
+
+- Enter the flight after landing and within 9 days. AeroAPI Personal only
+  reaches 10 days back; for older flights, Flightradar24 is the manual fallback.
+- At most 4 paid AeroAPI calls per flight; normal use is 2. Nothing calls
+  AeroAPI automatically.
+- Ocean stretches without coverage stay empty; nothing is interpolated.
+- Reitti cannot delete pushed points or a device that has received points.
+  Undo hides a flight; it does not remove it. Once pushed, a flight's record
+  can't be deleted here either.
+- Cancelled flights are refused. Diverted flights are logged as flown.
 
 ## Notes / limitations
 

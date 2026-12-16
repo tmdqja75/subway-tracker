@@ -77,6 +77,29 @@ CREATE TABLE IF NOT EXISTS journey_leg_notification_deliveries (
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (journey_id, leg_idx, endpoint)
 );
+CREATE TABLE IF NOT EXISTS flights (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    state TEXT NOT NULL,                 -- needs_choice | review | pushed | committed
+    number_input TEXT NOT NULL,
+    date_input TEXT NOT NULL,            -- YYYY-MM-DD, origin local
+    time_input TEXT,                     -- HH:MM, origin local
+    candidates_json TEXT,
+    fa_flight_id TEXT,
+    lookup_json TEXT,                    -- raw AeroAPI /flights response
+    track_json TEXT,                     -- raw AeroAPI /track response
+    window_start INTEGER,                -- epoch s
+    window_end INTEGER,                  -- epoch s, exclusive
+    window_source TEXT,
+    api_calls INTEGER NOT NULL DEFAULT 0,
+    pushed_points INTEGER,
+    pushed_at INTEGER,
+    commit_job_id TEXT,
+    committed_at INTEGER,
+    last_error TEXT,
+    last_error_reason TEXT
+);
 """
 
 
@@ -238,6 +261,34 @@ class Database:
             "WHERE journey_id = ? AND leg_idx = ? AND endpoint = ?",
             (state, last_error, int(time.time()), journey_id, leg_idx, endpoint),
         )
+        self.conn.commit()
+
+    def insert_flight(self, **fields) -> int:
+        now = int(time.time())
+        fields = {"created_at": now, "updated_at": now, **fields}
+        cur = self.conn.execute(
+            f"INSERT INTO flights ({', '.join(fields)}) VALUES ({', '.join('?' for _ in fields)})",
+            tuple(fields.values()),
+        )
+        self.conn.commit()
+        return cur.lastrowid
+
+    def update_flight(self, flight_id: int, **fields) -> None:
+        fields["updated_at"] = int(time.time())
+        cols = ", ".join(f"{k} = ?" for k in fields)
+        self.conn.execute(f"UPDATE flights SET {cols} WHERE id = ?", (*fields.values(), flight_id))
+        self.conn.commit()
+
+    def get_flight(self, flight_id: int) -> dict | None:
+        row = self.conn.execute("SELECT * FROM flights WHERE id = ?", (flight_id,)).fetchone()
+        return dict(row) if row else None
+
+    def list_flights(self, limit: int = 20) -> list[dict]:
+        rows = self.conn.execute("SELECT * FROM flights ORDER BY id DESC LIMIT ?", (limit,))
+        return [dict(r) for r in rows]
+
+    def delete_flight(self, flight_id: int) -> None:
+        self.conn.execute("DELETE FROM flights WHERE id = ?", (flight_id,))
         self.conn.commit()
 
     def create_journey(self, itinerary: Itinerary, state: str) -> int:

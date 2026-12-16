@@ -14,6 +14,10 @@ class Settings(BaseSettings):
     reitti_url: str = ""
     reitti_token: str = ""
     reitti_device_id: str = "3"
+    aeroapi_key: str = ""
+    reitti_flight_token: str = ""
+    reitti_flight_device_id: str = ""
+    reitti_default_device_id: str = "1"
     web_push_vapid_public_key: str = ""
     web_push_vapid_private_key: str = ""
     web_push_vapid_subject: str = ""
@@ -33,6 +37,15 @@ class Settings(BaseSettings):
             self.web_push_vapid_public_key
             and self.web_push_vapid_private_key
             and self.web_push_vapid_subject
+        )
+
+    @property
+    def flights_enabled(self) -> bool:
+        return bool(
+            self.reitti_url
+            and self.aeroapi_key
+            and self.reitti_flight_token
+            and self.reitti_flight_device_id
         )
 
 
