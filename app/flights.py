@@ -6,6 +6,7 @@ the state; it records last_error and the caller may retry (Reitti dedups points,
 re-committing a window is idempotent). Nothing runs in the background.
 """
 
+import html
 import json
 import logging
 import re
@@ -397,3 +398,61 @@ def get(db, flight_id: int) -> dict:
 
 def list_recent(db, limit: int = 20) -> list[dict]:
     return [_payload(r) for r in db.list_flights(limit)]
+
+
+# ---------------------------------------------------------------- map page
+
+MAP_GAP_SECONDS = 600  # longer than this between two fixes is drawn as "no data", not as a path
+
+MAP_HTML = """<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>html,body,#map{height:100%;margin:0;font:13px -apple-system,system-ui,sans-serif}
+#info{position:absolute;z-index:1000;left:8px;right:8px;bottom:12px;background:#fffe;padding:8px 10px;
+border-radius:8px;box-shadow:0 1px 6px #0004;line-height:1.4}</style></head>
+<body><div id="map"></div><div id="info"></div><script>
+const D = __DATA__;
+const map = L.map("map", {zoomControl: false});
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+  {maxZoom: 12, attribution: "&copy; OpenStreetMap"}).addTo(map);
+let prev = null, seg = [], all = [];
+const line = s => s.length > 1 && L.polyline(s, {color: "#1f6feb", weight: 4}).addTo(map);
+for (const [lat, lon0, ts] of D.points) {
+  let lon = lon0;  // unwrap at the 180° meridian so the line doesn't cross the whole map
+  if (prev) { while (lon - prev[1] > 180) lon -= 360; while (lon - prev[1] < -180) lon += 360; }
+  if (prev && ts - prev[2] > D.gap) {
+    line(seg); seg = [];
+    L.polyline([[prev[0], prev[1]], [lat, lon]], {color: "#d00", weight: 2, dashArray: "4 8"})
+      .bindTooltip(`no data for ${Math.round((ts - prev[2]) / 60)} min`).addTo(map);
+  }
+  prev = [lat, lon, ts]; seg.push([lat, lon]); all.push([lat, lon]);
+}
+line(seg);
+if (all.length) {
+  L.circleMarker(all[0], {radius: 6, color: "#2f9e44", fillOpacity: 1}).bindTooltip("takeoff").addTo(map);
+  L.circleMarker(all[all.length - 1], {radius: 6, color: "#c92a2a", fillOpacity: 1}).bindTooltip("touchdown").addTo(map);
+  map.fitBounds(all, {padding: [24, 24]});
+}
+document.getElementById("info").textContent = D.message;
+</script></body></html>"""
+
+
+def map_html(db, flight_id: int) -> str:
+    """A self-contained Leaflet page of the stored track. Reads the stored copy only (no paid call)."""
+    row = db.get_flight(flight_id)
+    if row is None:
+        raise FlightError(404, "not_found", "no such flight record")
+    if not row["track_json"]:
+        raise FlightError(409, "no_track", "choose the flight first; there is no track yet")
+    payload = _payload(row)
+    data = {
+        "points": [[p.lat, p.lon, p.ts] for p in derive_points(json.loads(row["track_json"]))],
+        "gap": MAP_GAP_SECONDS,
+        "message": payload["message"],
+    }
+    # "</" escaped so text from AeroAPI can never close the <script> block
+    blob = json.dumps(data).replace("</", "<\\/")
+    title = f"{payload['summary']['flight']} {payload['summary']['origin']}→{payload['summary']['destination']}"
+    return MAP_HTML.replace("__DATA__", blob).replace("__TITLE__", html.escape(title))

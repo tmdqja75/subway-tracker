@@ -326,6 +326,7 @@ Setup:
 | Commit | `POST /api/flights/{id}/commit` (60 s or more after Send) | `committed`: stitched into the main timeline |
 | Undo | `POST /api/flights/{id}/undo` | back to `pushed`; the phone's points return |
 | Delete | `DELETE /api/flights/{id}` (only before Send) | record removed |
+| Map | `GET /api/flights/{id}/map` (Shortcut: **Show Web Page**) | map of the stored track: blue where there are fixes, dashed red where there are none |
 
 Errors come back as `{"detail": {"reason", "message"}}`.
 

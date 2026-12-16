@@ -941,6 +941,7 @@ def test_flight_routes_return_503_when_not_configured(tmp_path):
         ("post", "/api/flights"),
         ("get", "/api/flights"),
         ("get", "/api/flights/1"),
+        ("get", "/api/flights/1/map"),
         ("post", "/api/flights/1/push"),
         ("post", "/api/flights/1/commit"),
         ("post", "/api/flights/1/undo"),
