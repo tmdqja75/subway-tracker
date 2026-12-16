@@ -268,3 +268,29 @@ async def test_delete_only_before_push(db, settings, fake_aeroapi):
     with pytest.raises(FlightError) as e:
         flights.delete(db, other["id"])
     assert e.value.status == 409
+
+
+async def test_map_html_embeds_stored_track_safely(db, settings, fake_aeroapi):
+    created = await flights.create(db, settings, "KE17", date(2026, 12, 14), None, now=NOW)
+    calls_before = list(fake_aeroapi)
+
+    page = flights.map_html(db, created["id"])
+
+    data = json.loads(page.split("const D = ", 1)[1].split(";\n", 1)[0])
+    assert len(data["points"]) == 461
+    assert data["gap"] == flights.MAP_GAP_SECONDS
+    assert data["message"].startswith("KAL17 ICN→LAX")
+    assert "<title>KAL17 ICN→LAX</title>" in page
+    assert fake_aeroapi == calls_before  # drawn from the stored copy, no paid call
+
+    db.update_flight(created["id"], lookup_json=db.get_flight(created["id"])["lookup_json"].replace('"ident": "KAL17"', '"ident": "</script>"'))
+    data_line = flights.map_html(db, created["id"]).split("const D = ", 1)[1].split("\n", 1)[0]
+    assert "</script>" not in data_line
+    assert "<\\/script>" in data_line
+
+
+async def test_map_needs_a_track(db, settings, fake_aeroapi):
+    pending = await flights.create(db, settings, "KE703", date(2026, 12, 14), time(18, 0), now=NOW)
+    with pytest.raises(FlightError) as e:
+        flights.map_html(db, pending["id"])
+    assert (e.value.status, e.value.reason) == (409, "no_track")

@@ -6,6 +6,7 @@ from datetime import date as Date
 from datetime import time as Time
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from .models import (
@@ -437,6 +438,15 @@ async def get_flight(request: Request, flight_id: int):
     _, db = _flights_ready(request)
     try:
         return flights.get(db, flight_id)
+    except flights.FlightError as e:
+        raise HTTPException(e.status, {"reason": e.reason, "message": e.message})
+
+
+@router.get("/flights/{flight_id}/map", response_class=HTMLResponse)
+async def flight_map(request: Request, flight_id: int):
+    _, db = _flights_ready(request)
+    try:
+        return flights.map_html(db, flight_id)
     except flights.FlightError as e:
         raise HTTPException(e.status, {"reason": e.reason, "message": e.message})
 

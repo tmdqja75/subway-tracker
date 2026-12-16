@@ -253,6 +253,9 @@ reversed cache hits.
 - Undo = commit the default (phone) device over the same window with the flight
   token. Reitti cannot delete pushed points or a device that received points,
   so `delete` is only allowed before `push`.
+- `GET /api/flights/{id}/map` returns a self-contained Leaflet page (CDN
+  Leaflet + OSM tiles) built from the stored `track_json`; no paid call. Data
+  is embedded with `</` escaped so AeroAPI text can't close the `<script>`.
 - Log lines say "flight push" / "flight commit", never "pushed to Reitti" (the
   Grafana panels count that phrase as completed journeys).
 
