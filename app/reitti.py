@@ -7,7 +7,9 @@ Reitti deduplicates on timestamp, so retrying a partial push is safe.
 """
 
 import asyncio
+import time
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
 
 import httpx
 
@@ -83,8 +85,10 @@ async def commit_workbench_patch(
     device_id: str,
     t_start_ms: int,
     t_end_ms: int,
-) -> None:
+) -> str | None:
     """Stitch a device's data onto the main timeline (the Workbench "insert" + "save" action).
+
+    Returns Reitti's commit job id; the rebuild runs asynchronously after this returns.
 
     Same API token as ingest authenticates this call (it resolves to the same
     user+device via reitti's TokenAuthenticationFilter).
@@ -108,3 +112,81 @@ async def commit_workbench_patch(
             raise ReittiError(
                 f"Reitti workbench commit failed: {data.get('message')}", reason="rejected"
             )
+        return data.get("jobId")
+
+
+async def wait_for_workbench_job(
+    base_url: str, token: str, job_id: str, *, timeout: float = 60, interval: float = 2
+) -> None:
+    """Poll a Workbench commit job until it is done; raise ReittiError unless it succeeded."""
+    url = f"{base_url.rstrip('/')}/api/v2/workbench/jobs/{job_id}"
+    deadline = time.monotonic() + timeout
+    async with httpx.AsyncClient(timeout=15) as client:
+        while True:
+            try:
+                resp = await client.get(url, headers={"X-API-Token": token})
+                resp.raise_for_status()
+                data = resp.json()
+            except httpx.HTTPError as e:
+                raise ReittiError(f"Reitti job status unreachable: {e}", reason="connection") from e
+            if data.get("done"):
+                if not data.get("success"):
+                    raise ReittiError(
+                        f"Reitti commit job {data.get('state', 'failed')}", reason="rejected"
+                    )
+                return
+            if time.monotonic() >= deadline:
+                raise ReittiError("Reitti commit job did not finish in time", reason="timeout")
+            await asyncio.sleep(interval)
+
+
+OVERLAND_BATCH = 2000
+
+
+async def push_points_overland(base_url: str, token: str, points: list[TrackPoint]) -> int:
+    """Push points as Overland GeoJSON batches (one request per OVERLAND_BATCH points).
+
+    Same dedup as OwnTracks ingest (user, device, timestamp), so a retry is safe.
+    """
+    url = f"{base_url.rstrip('/')}/api/v1/ingest/overland"
+    sent = 0
+    async with httpx.AsyncClient(timeout=60) as client:
+        for i in range(0, len(points), OVERLAND_BATCH):
+            batch = points[i : i + OVERLAND_BATCH]
+            body = {
+                "locations": [
+                    {
+                        "type": "Feature",
+                        "geometry": {"type": "Point", "coordinates": [p.lon, p.lat]},
+                        "properties": {
+                            "timestamp": datetime.fromtimestamp(p.ts, timezone.utc).strftime(
+                                "%Y-%m-%dT%H:%M:%SZ"
+                            ),
+                            "horizontal_accuracy": ACC_ESTIMATED if p.estimated else ACC_REAL,
+                        },
+                    }
+                    for p in batch
+                ]
+            }
+            try:
+                resp = await client.post(url, params={"token": token}, json=body)
+            except httpx.HTTPError as e:
+                raise ReittiError(
+                    f"Reitti unreachable after {sent} points: {e}",
+                    reason="connection",
+                    sent_points=sent,
+                ) from e
+            if resp.status_code in (401, 403):
+                raise ReittiError(
+                    f"Reitti auth failed ({resp.status_code})",
+                    reason="authentication",
+                    sent_points=sent,
+                )
+            if resp.status_code >= 300:
+                raise ReittiError(
+                    f"Reitti rejected batch after {sent} sent ({resp.status_code})",
+                    reason="rejected",
+                    sent_points=sent,
+                )
+            sent += len(batch)
+    return sent

@@ -930,3 +930,51 @@ def test_routes_via_404_when_a_hop_has_only_bus_routes(tmp_path, monkeypatch):
 
     assert response.status_code == 404
     assert response.json()["detail"] == "건대입구 → 잠실 구간 경로를 찾지 못했어요."
+
+
+def test_flight_routes_return_503_when_not_configured(tmp_path):
+    app = make_app(Database(tmp_path / "tracker.db"))
+    app.state.settings = SimpleNamespace(flights_enabled=False)
+    client = TestClient(app)
+
+    for method, path in [
+        ("post", "/api/flights"),
+        ("get", "/api/flights"),
+        ("get", "/api/flights/1"),
+        ("post", "/api/flights/1/push"),
+        ("post", "/api/flights/1/commit"),
+        ("post", "/api/flights/1/undo"),
+        ("delete", "/api/flights/1"),
+    ]:
+        resp = client.request(method, path, json={"number": "KE17", "date": "2026-12-14"})
+        assert resp.status_code == 503, path
+        assert resp.json()["detail"]["reason"] == "disabled"
+
+
+def test_flight_routes_call_service_and_map_errors(tmp_path, monkeypatch):
+    from app import flights
+
+    app = make_app(Database(tmp_path / "tracker.db"))
+    app.state.settings = SimpleNamespace(flights_enabled=True)
+    seen = {}
+
+    async def fake_create(db, settings, number, day, at):
+        seen["args"] = (number, day.isoformat(), at)
+        return {"id": 1, "state": "review", "message": "ok"}
+
+    async def fake_commit(db, settings, flight_id):
+        raise flights.FlightError(409, "too_soon", "try again in 30 s")
+
+    monkeypatch.setattr(flights, "create", fake_create)
+    monkeypatch.setattr(flights, "commit", fake_commit)
+    client = TestClient(app)
+
+    created = client.post("/api/flights", json={"number": "KE17", "date": "2026-12-14", "time": "14:30"})
+    assert created.status_code == 200
+    assert created.json()["state"] == "review"
+    assert seen["args"][:2] == ("KE17", "2026-12-14")
+
+    too_soon = client.post("/api/flights/1/commit")
+    assert too_soon.status_code == 409
+    assert too_soon.json()["detail"] == {"reason": "too_soon", "message": "try again in 30 s"}
+    assert client.get("/api/flights/99").status_code == 404

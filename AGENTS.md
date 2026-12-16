@@ -50,7 +50,10 @@ app/
   tmap.py      Tmap transit route search client, itinerary parsing
   stations.py  station CSV registry, name normalization/autocomplete
   lines.py     Tmap route name <-> Seoul line-name/subwayId mapping
-  reitti.py    OwnTracks push to Reitti, retries, dedup by timestamp
+  reitti.py    OwnTracks push to Reitti, retries, dedup by timestamp; Overland batch
+               push and Workbench commit + job wait (used by flights.py)
+  aeroapi.py   FlightAware AeroAPI client (billed per call, never retries)
+  flights.py   flight track logging: AeroAPI track -> Reitti `flight` device -> stitch
   config.py    pydantic-settings, reads .env
 frontend/      Next.js App Router static-export workspace (rider UI)
   app/         application shell, global styles, page
@@ -229,6 +232,30 @@ transfer walk at 0. A plan-less Tmap answer raises `TmapNoRouteError` → 404
 naming the hop; the search form shows 4xx `detail` text to the rider. Via searches never append
 reversed cache hits.
 
+## Flight logging
+
+`app/flights.py` + `app/aeroapi.py`, routes `/api/flights*` in `api.py`, table
+`flights` in `db.py`. Independent of the subway flow: never touches
+`JourneyManager`, `journeys`, `points` or the rider UI. Design:
+`docs/2026-12-15-flight-track-logging-specs.md`.
+
+- States: `needs_choice` → `review` → `pushed` ⇄ `committed`. A failed step
+  records `last_error`/`last_error_reason` and keeps its state; every step is
+  safe to retry. Nothing runs in the background.
+- Paid calls happen only in `create` and `choose`; `MAX_API_CALLS = 4` per
+  flight. Raw AeroAPI JSON is stored, and later steps never call AeroAPI again.
+- Window = `actual_off` → `actual_on` + 1 s (end-exclusive), falling back to
+  the first/last track point. `P` positions are dropped; `O`/`D`/`S` push at
+  accuracy 100.
+- Commit refuses within `COMMIT_GUARD_SECONDS` (60) of the push: Reitti promotes
+  batch-ingested points a few seconds late, and a commit before that leaves
+  them off the timeline until the next commit.
+- Undo = commit the default (phone) device over the same window with the flight
+  token. Reitti cannot delete pushed points or a device that received points,
+  so `delete` is only allowed before `push`.
+- Log lines say "flight push" / "flight commit", never "pushed to Reitti" (the
+  Grafana panels count that phrase as completed journeys).
+
 ## Data sources / external APIs
 
 | Client | Notes |
@@ -236,7 +263,8 @@ reversed cache hits.
 | `tmap.py` | POST `transit/routes`, needs `appKey` header. Parses `passShape.linestring` ("lon,lat lon,lat...") into `[lat,lon]` shape points. Errors surface via `result.message`, not HTTP status. Transit API has no waypoint parameter; `count` is omitted so Tmap's default/max of 10 applies. |
 | `subway_feed.py` | GET `{SUBWAY_API_URL}/subway/seoul?lineId=` on the self-hosted feed (`~/Documents/server/subway`), which makes one live Seoul `realtimePosition` call per request — no caching there. Returns every station in line order with `up`/`dn` train lists (`status` 접근/도착/출발, `no`, `dest`). Line 2's up/dn labels are inverted relative to snapshot order (`_train_bucket`); 2/6호선 loop wraps live in `_LOOP_WRAP`. `fetch_line_snapshot` retries once on truncated JSON. |
 | `stations.py` | CSV-based, `normalize_name()` strips parens/whitespace/trailing 역 to reconcile name spelling differences across Tmap/CSV/Seoul APIs — use this whenever comparing station names across sources. Snapshot matching in `subway_feed.py` goes through it. |
-| `reitti.py` | One OwnTracks point per HTTP request, 3 retries w/ backoff, dedup is server-side by timestamp so re-pushing all points on retry is fine. |
+| `reitti.py` | One OwnTracks point per HTTP request, 3 retries w/ backoff, dedup is server-side by timestamp so re-pushing all points on retry is fine. Flights use `push_points_overland` (GeoJSON batches of 2000 to `/api/v1/ingest/overland`, same dedup) and `wait_for_workbench_job`. |
+| `aeroapi.py` | `x-apikey` header; `/flights/{ident}` with UTC `start`/`end`, `/flights/{id}/track`. All times are UTC `Z`; airports carry IANA `timezone`. Every call is billed, so no retries. Samples in `docs/api-samples/aeroapi/`. |
 
 `docs/api-samples/*.json` are real recorded responses — check these before
 guessing a field name or shape when touching `tmap.py`.
@@ -286,7 +314,8 @@ guessing a field name or shape when touching `tmap.py`.
 ## Tests
 
 `respx` mocks all outbound httpx calls (Tmap/Seoul/Reitti) — no real network
-in Python tests. `tests/test_frontend_map.py` and `test_debug_locations.py`
+in Python tests. The autouse `no_live_aeroapi` fixture fails any test that
+reaches AeroAPI unpatched (each call is billed). `tests/test_frontend_map.py` and `test_debug_locations.py`
 cover the retained debug view; `tests/test_static_delivery.py` protects static
 and API route ordering. Frontend units run in Vitest; Playwright verifies
 desktop and Pixel flows with stateful API mocks and locally fulfilled map tiles.

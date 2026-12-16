@@ -2,6 +2,8 @@
 
 import logging
 import time
+from datetime import date as Date
+from datetime import time as Time
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
@@ -16,6 +18,7 @@ from .models import (
     WebPushSubscriptionRequest,
     WebPushSubscriptionStatusResponse,
 )
+from . import flights
 from .reitti import ReittiError
 from .stations import normalize_name
 from .subway_feed import (
@@ -52,6 +55,16 @@ MAX_JOINED_ROUTES = 10
 
 class StartJourneyRequest(BaseModel):
     itinerary: Itinerary
+
+
+class CreateFlightRequest(BaseModel):
+    number: str
+    date: Date  # origin-local departure date
+    time: Time | None = None  # origin-local scheduled departure, only to pick between same-day flights
+
+
+class ChooseFlightRequest(BaseModel):
+    fa_flight_id: str
 
 
 class BoardRequest(BaseModel):
@@ -391,3 +404,71 @@ async def debug_locations(request: Request, limit: int = Query(20, ge=1, le=100)
     """Recent journeys with route geometry and logged points for map debugging."""
     manager = request.app.state.manager
     return {"journeys": manager.db.list_debug_journeys(limit)}
+
+
+def _flights_ready(request: Request):
+    settings = request.app.state.settings
+    if not getattr(settings, "flights_enabled", False):
+        raise HTTPException(503, {"reason": "disabled", "message": "flight logging is not configured"})
+    return settings, request.app.state.manager.db
+
+
+async def _flight_call(coro):
+    try:
+        return await coro
+    except flights.FlightError as e:
+        raise HTTPException(e.status, {"reason": e.reason, "message": e.message})
+
+
+@router.post("/flights")
+async def create_flight(request: Request, body: CreateFlightRequest):
+    settings, db = _flights_ready(request)
+    return await _flight_call(flights.create(db, settings, body.number, body.date, body.time))
+
+
+@router.get("/flights")
+async def list_flights(request: Request):
+    _, db = _flights_ready(request)
+    return flights.list_recent(db)
+
+
+@router.get("/flights/{flight_id}")
+async def get_flight(request: Request, flight_id: int):
+    _, db = _flights_ready(request)
+    try:
+        return flights.get(db, flight_id)
+    except flights.FlightError as e:
+        raise HTTPException(e.status, {"reason": e.reason, "message": e.message})
+
+
+@router.post("/flights/{flight_id}/choose")
+async def choose_flight(request: Request, flight_id: int, body: ChooseFlightRequest):
+    settings, db = _flights_ready(request)
+    return await _flight_call(flights.choose(db, settings, flight_id, body.fa_flight_id))
+
+
+@router.post("/flights/{flight_id}/push")
+async def push_flight(request: Request, flight_id: int):
+    settings, db = _flights_ready(request)
+    return await _flight_call(flights.push(db, settings, flight_id))
+
+
+@router.post("/flights/{flight_id}/commit")
+async def commit_flight(request: Request, flight_id: int):
+    settings, db = _flights_ready(request)
+    return await _flight_call(flights.commit(db, settings, flight_id))
+
+
+@router.post("/flights/{flight_id}/undo")
+async def undo_flight(request: Request, flight_id: int):
+    settings, db = _flights_ready(request)
+    return await _flight_call(flights.undo(db, settings, flight_id))
+
+
+@router.delete("/flights/{flight_id}")
+async def delete_flight(request: Request, flight_id: int):
+    _, db = _flights_ready(request)
+    try:
+        return flights.delete(db, flight_id)
+    except flights.FlightError as e:
+        raise HTTPException(e.status, {"reason": e.reason, "message": e.message})
