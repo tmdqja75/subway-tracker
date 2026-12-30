@@ -233,6 +233,7 @@ Keep the old test's cases for non-subway legs, one-station legs, and a missing s
 interface SavedRoute { id: number; name: string; itinerary: Itinerary }
 interface AlarmSettings { stops_before: 1 | 2 | 3; include_transfers: boolean }
 interface EarlierStop { name: string; lat: number | null; lon: number | null }
+type OnTrainJourney = Extract<ActiveJourneySnapshot, { state: "on_train" }>
 // CurrentArrivalsResponse gains before: EarlierStop[]; snapshot types gain the Task 5 fields
 // api.ts, each taking an optional AbortSignal last
 getSavedRoutes(): Promise<SavedRoute[]>
@@ -425,7 +426,7 @@ rideScene(journey: OnTrainJourney): MapScene
   - Estimated rides show `실시간 위치가 없어 시간표로 추정하고 있어요.`
   - None of these appear: train number, point count, last-updated time.
   - A failed action shows its message and unlocks; a successful one stays locked until the snapshot changes. Carry these over from `live-journey.test.tsx`.
-  - `rideScene`: covered track uses `"passed"`, the rest the line color; one selected train; follow camera; `key` stays the same across position updates and changes with the ride.
+  - `rideScene`: covered track uses `"passed"`, the rest the line color; one selected train; every stop of this ride marked and named; follow camera; `key` stays the same across position updates and changes with the ride.
 - [ ] **Step 2: Run** `npm test -- components/ui components/panels`. Expected: fail.
 - [ ] **Step 3: Implement**, matching `ride-closed.jpg` and `ride-open.jpg`. Reuse the action logic in `live-journey.tsx`. The menu is a native `<dialog>`, which gives focus handling and Escape for free.
 - [ ] **Step 4: Run** `npm test && npm run typecheck`. Expected: pass.
@@ -522,7 +523,7 @@ rideScene(journey: OnTrainJourney): MapScene
 
 **Files:**
 - Rewrite: `frontend/components/journey-app.tsx` and its test, `frontend/app/globals.css`, `frontend/e2e/fixtures.ts`, `frontend/e2e/rider-flow.spec.ts`, `frontend/test/e2e/home.spec.ts`
-- Modify: `frontend/hooks/use-current-journey.ts` and its test, `app/api.py` (drop `context_before`), `app/subway_feed.py` (drop `boarding_context_from_snapshot` if unused)
+- Modify: `frontend/hooks/use-current-journey.ts` and `frontend/components/panels/pick-train-panel.tsx` with their tests, `app/api.py` (drop `context_before`), `app/subway_feed.py` (drop `boarding_context_from_snapshot` if unused)
 - Delete, with their tests: `journey-search`, `route-list`, `journey-stepper`, `live-journey`, `train-picker`, `boarding-line`, `transfer-status`, `notification-settings`, `maps/`, `ui/card`, `ui/status-banner`, `ui/last-updated-label`, `ui/poll-countdown-ring` components, plus `lib/boarding-line.ts` and `lib/train-icon.ts`; the `leaflet` packages
 
 **Interfaces:**
@@ -544,7 +545,7 @@ rideScene(journey: OnTrainJourney): MapScene
   5. Uncovered line boards with 탑승.
   6. With WebGL disabled and with the map style returning 500, flow 1 still works.
   7. At 390px, with 동대문역사문화공원 at the centre and long neighbours, the three sign names' boxes don't overlap, nothing scrolls sideways, and every button is at least 44px.
-- [ ] **Step 5: Run** `npm run test:e2e -- --project=chromium` and `npm run test:e2e -- --project=mobile-chrome --workers=2` one after the other, since both use port 4173. Expected: pass with no page errors.
+- [ ] **Step 5: Run** `npm run test:e2e`. It runs desktop and phone at the same time against one server; don't start two copies, since both would use port 4173. Expected: pass with no page errors.
 - [ ] **Step 6: Compare** phone-size screenshots of all six screens, light and dark, with the mockups. Fix differences.
 - [ ] **Step 7: Commit** `feat: switch the rider app to the map-first design`
 
@@ -556,7 +557,7 @@ rideScene(journey: OnTrainJourney): MapScene
 - Modify: `README.md`, `AGENTS.md`
 
 - [ ] **Step 1: Update both documents.** `AGENTS.md`: new layout, the `MapScene` boundary, new endpoints and tables, alarm rules, the express matching rule, 완료 and `dismiss`, which old screen exceptions are gone, and the font source. `README.md`: saved routes, settings, map data source. Remove every mention of the old screens and of Leaflet in the rider app.
-- [ ] **Step 2: Run everything:** `.venv/bin/python -m pytest -q`; in `frontend/`, `npm test`, `npm run typecheck`, `npm run build`, then the browser tests. Expected: all pass.
+- [ ] **Step 2: Run everything:** `.venv/bin/python -m pytest -q` and, in `frontend/`, `npm test` and `npm run typecheck` at the same time; then `npm run build`; then `npm run test:e2e`. Expected: all pass.
 - [ ] **Step 3: Commit** `docs: describe the map-first app`
 - [ ] **Step 4: Ask the owner before deploying to dev.** With approval, run `../subway-tracker-dev/update.sh feat/map-redesign` and check `http://127.0.0.1:8083/`, `/api/saved-routes`, and that `.env` there still points at the dev Reitti. The owner's phone can't reach port 8083, and opening it on the tailnet needs its own approval.
 - [ ] **Step 5: The owner takes a real ride** on their phone and checks smoothness, battery, the train's position, and the alarm. Production changes only after that and a merge by the owner.
