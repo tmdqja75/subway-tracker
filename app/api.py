@@ -333,12 +333,13 @@ async def current_journey(request: Request):
     return snap or {"state": "idle"}
 
 
-def _stop_with_coordinates(registry, name: str, line_key: str) -> dict:
-    station = registry.find(name, line_key)
+def _earlier_stop(request: Request, name: str, following: str, line_key: str) -> dict:
+    station = request.app.state.stations.find(name, line_key)
     return {
         "name": name,
         "lat": station.lat if station else None,
         "lon": station.lon if station else None,
+        "track": request.app.state.manager.track_between(line_key, name, following),
     }
 
 
@@ -359,7 +360,6 @@ async def arrivals(request: Request):
     # One stop past the farthest train, so a train between stops has track behind it.
     farthest = max((train.stations_away or 0 for train in trains), default=0)
     before = boarding_context_from_snapshot(snapshot, leg, max(farthest + 1, 3))
-    registry = request.app.state.stations
     return {
         "covered": True,
         "trains": [train.model_dump() for train in trains],
@@ -367,7 +367,10 @@ async def arrivals(request: Request):
             train.model_dump()
             for train in onboard_candidates_from_snapshot(snapshot, leg, now=time.time())
         ],
-        "before": [_stop_with_coordinates(registry, name, leg.line_key) for name in before],
+        "before": [
+            _earlier_stop(request, name, following, leg.line_key)
+            for name, following in zip(before, [*before[1:], leg.start_name])
+        ],
     }
 
 

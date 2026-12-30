@@ -340,6 +340,9 @@ class FakeFeedManager:
         self.boarded: list = []
         self.retroactive: list = []
 
+    def track_between(self, line_key, a, b):
+        return [a, b]
+
     async def leg_snapshot(self, max_age):
         self.snapshot_calls.append(max_age)
         if self.error is not None:
@@ -451,8 +454,8 @@ def test_arrivals_returns_stable_arrival_and_onboard_candidate_lists(tmp_path, m
         "trains": [arrival.model_dump()],
         "already_onboard": [candidate.model_dump()],
         "before": [
-            {"name": "역삼", "lat": None, "lon": None},
-            {"name": "사당", "lat": 37.4766, "lon": 126.9816},
+            {"name": "역삼", "lat": None, "lon": None, "track": ["역삼", "사당"]},
+            {"name": "사당", "lat": 37.4766, "lon": 126.9816, "track": ["사당", leg.start_name]},
         ],
     }
     # one feed fetch per picker refresh; all three lists come from that snapshot
@@ -489,8 +492,8 @@ def test_arrivals_response_includes_coordinates_of_earlier_stops(tmp_path):
         return body["before"]
 
     near = before("강남")
-    assert near[-1] == {"name": "강남", "lat": 37.4980, "lon": 127.0277}
-    assert near[0] == {"name": "S4", "lat": None, "lon": None}
+    assert near[-1] == {"name": "강남", "lat": 37.4980, "lon": 127.0277, "track": ["강남", "S7"]}
+    assert near[0] == {"name": "S4", "lat": None, "lon": None, "track": ["S4", "S5"]}
     assert [stop["name"] for stop in near] == ["S4", "S5", "강남"]
 
     # one stop beyond the farthest approaching train, or the end of the line

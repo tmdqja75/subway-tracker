@@ -4,9 +4,10 @@ import json
 import logging
 import sqlite3
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
-from .models import AlarmSettings, Itinerary, SavedRoute, TrackPoint
+from .models import AlarmSettings, Itinerary, SavedRoute, SubwayLeg, TrackPoint
 from .stations import normalize_name
 
 log = logging.getLogger(__name__)
@@ -509,6 +510,24 @@ class Database:
             [recent_routes[norm_key] for norm_key, _ in recent],
         )
 
+    def saved_legs(self, line_key: str) -> Iterator[SubwayLeg]:
+        """Every leg on a line among the searched and taken routes, newest first."""
+        rows = [
+            *self.conn.execute("SELECT itineraries_json AS data FROM route_options_cache ORDER BY updated_at DESC"),
+            *self.conn.execute(
+                "SELECT itinerary_json AS data FROM journeys GROUP BY itinerary_json ORDER BY MAX(id) DESC"
+            ),
+        ]
+        for row in rows:
+            try:
+                data = json.loads(row["data"])
+                for itinerary in data if isinstance(data, list) else [data]:
+                    for leg in itinerary["legs"]:
+                        if leg.get("line_key") == line_key:
+                            yield SubwayLeg.model_validate(leg)
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue  # historical rows may predate the current shape
+
     def get_cached_route_options(
         self,
         start_name: str,
@@ -574,9 +593,9 @@ class Database:
         )
         self.conn.commit()
 
-    def delete_points(self, journey_id: int, leg_idx: int) -> None:
+    def delete_points(self, journey_id: int, leg_idx: int, *, after: int = -1) -> None:
         self.conn.execute(
-            "DELETE FROM points WHERE journey_id = ? AND leg_idx = ?", (journey_id, leg_idx)
+            "DELETE FROM points WHERE journey_id = ? AND leg_idx = ? AND ts > ?", (journey_id, leg_idx, after)
         )
         self.conn.commit()
 

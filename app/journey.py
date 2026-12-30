@@ -110,6 +110,48 @@ def _distance_fractions(pts: list[list[float]]) -> list[float]:
     return [d / total for d in cum]
 
 
+def _off_line_m(p: list[float], a: list[float], b: list[float]) -> float:
+    """Distance from p to the straight line a-b, in metres (flat-earth, fine within a hop)."""
+    lon_scale = math.cos(math.radians(a[0]))
+    px, py = (p[1] - a[1]) * lon_scale, p[0] - a[0]
+    bx, by = (b[1] - a[1]) * lon_scale, b[0] - a[0]
+    length_sq = bx * bx + by * by
+    t = 0.0 if length_sq <= 0 else min(max((px * bx + py * by) / length_sq, 0.0), 1.0)
+    return math.hypot(px - t * bx, py - t * by) * 111_195
+
+
+def _keep_bends(pts: list[list[float]], limit: int) -> list[list[float]]:
+    """At most `limit` of pts, dropping the ones that change the line least."""
+    if len(pts) <= limit:
+        return pts
+    kept = [0, len(pts) - 1]
+    while len(kept) < limit:
+        _, vertex = max(
+            (_off_line_m(pts[k], pts[a], pts[b]), k)
+            for a, b in zip(kept, kept[1:])
+            for k in range(a + 1, b)
+        )
+        kept = sorted([*kept, vertex])
+    return [pts[k] for k in kept]
+
+
+def _timed_path(pts: list[list[float]], start: float, end: float) -> list[tuple[float, float, int]]:
+    """pts as (lat, lon, second), spread from start to end by distance along the track.
+
+    A journey holds one point per whole second, so every vertex gets a second of
+    its own; when there are more vertices than seconds, the straightest go.
+    """
+    first = int(start)
+    last = max(int(end), first + 1)
+    pts = _keep_bends(pts, last - first + 1)
+    timed = []
+    previous = first - 1
+    for i, ((lat, lon), fraction) in enumerate(zip(pts, _distance_fractions(pts))):
+        previous = max(int(start + (end - start) * fraction), previous + 1)
+        timed.append((lat, lon, min(previous, last - (len(pts) - 1 - i))))
+    return timed
+
+
 def _station_shape_indices(leg: SubwayLeg) -> list[int]:
     """Nearest shape-vertex index for each station, monotonically increasing
     so segment slices of the linestring line up with station order."""
@@ -208,6 +250,7 @@ class JourneyManager:
         self.settings = settings
         self.notification_sender = notification_sender
         self.active: ActiveJourney | None = None
+        self._saved_tracks: dict[str, dict[tuple[str, str], list[list[float]]]] = {}
         self._task: asyncio.Task | None = None
         self._push_task: asyncio.Task | None = None
         self._platform_task: asyncio.Task | None = None
@@ -326,7 +369,28 @@ class JourneyManager:
         j.anchor_phase = "segment"
         j.anchor_time = live.ts - self._segment_seconds(j) * best_fraction
 
+    def track_between(self, line_key: str, a: str, b: str) -> list[list[float]]:
+        """Tmap's track from station a to its neighbour b, from any route already saved.
+
+        Tmap only describes the ridden stretch, so the stops before boarding
+        borrow their track from routes searched or taken earlier. Empty when no
+        saved route passes there.
+        """
+        if line_key not in self._saved_tracks:
+            tracks: dict[tuple[str, str], list[list[float]]] = {}
+            for leg in self.db.saved_legs(line_key):
+                indices = _station_shape_indices(leg)
+                for k, (start, end) in enumerate(zip(indices, indices[1:])):
+                    if end > start:
+                        names = (normalize_name(leg.stations[k].name), normalize_name(leg.stations[k + 1].name))
+                        tracks.setdefault(names, leg.shape[start : end + 1])
+            self._saved_tracks[line_key] = tracks
+        tracks = self._saved_tracks[line_key]
+        a, b = normalize_name(a), normalize_name(b)
+        return tracks.get((a, b)) or tracks.get((b, a), [])[::-1]
+
     async def start_journey(self, itinerary: Itinerary) -> ActiveJourney:
+        self._saved_tracks.clear()  # routes searched since the last ride may add tracks
         if self.active and self.active.state != JourneyState.COMPLETED:
             await self.cancel()
         journey_id = self.db.create_journey(itinerary, JourneyState.AWAITING_BOARD)
@@ -403,6 +467,9 @@ class JourneyManager:
         else:  # between: station_index is the reported next station
             origin_arrival = observed_at - (idx - 1) * budget - dwell - run / 2
 
+        hop_time = budget
+        arrivals: list[float] = []
+        departures: list[float] = []
         if candidate.status != "between":
             # Replace schedule guesses for stations the train already passed
             # with times bracketed by the platform snapshots. The current
@@ -421,6 +488,14 @@ class JourneyManager:
             origin_arrival = merged[0]
             arrivals = merged[0::2] + ([current_arrival] if idx else [])
             departures = merged[1::2]
+
+        if j.leg_idx > 0:
+            share = self._make_room_after_previous_leg(j, origin_arrival, observed_at)
+            budget, dwell, run = budget * share, dwell * share, run * share
+            origin_arrival, *times = (
+                observed_at - (observed_at - t) * share for t in (origin_arrival, *arrivals, *departures)
+            )
+            arrivals, departures = times[: len(arrivals)], times[len(arrivals) :]
 
         # An onboard start skips the normal board() path, which is where the
         # preceding transfer's walk is usually recorded.  Finish that walk at
@@ -458,7 +533,7 @@ class JourneyManager:
             # _interpolate uses the full existing station budget; this keeps
             # its local presentation at the midpoint until the next API poll.
             j.anchor_idx, j.anchor_phase, j.anchor_time = (
-                previous_idx, "segment", observed_at - budget / 2,
+                previous_idx, "segment", observed_at - hop_time / 2,
             )
             lat, lon = self._segment_geometry(j, previous_idx, fraction=0.5)[-1]
 
@@ -616,11 +691,8 @@ class JourneyManager:
             station = j.leg.stations[station_idx]
             self._emit_at(j, station.lat, station.lon, int(departed_at), estimated=True)
             geometry = self._segment_geometry(j, station_idx, fraction=partial_segment_fraction)
-            for point, distance_fraction in zip(geometry, _distance_fractions(geometry)):
-                self._emit_at(
-                    j, point[0], point[1],
-                    int(departed_at + run * partial_segment_fraction * distance_fraction), estimated=True,
-                )
+            for lat, lon, ts in _timed_path(geometry, departed_at, departed_at + run * partial_segment_fraction):
+                self._emit_at(j, lat, lon, ts, estimated=True)
 
     def _write_history(self, j: ActiveJourney, arrivals: list[float], departures: list[float]) -> None:
         """Write origin-to-anchor points from per-station times, all marked estimated.
@@ -635,12 +707,9 @@ class JourneyManager:
             station = j.leg.stations[station_idx]
             # Arrival and later departure preserve an explicit station pause.
             self._emit_at(j, station.lat, station.lon, int(departed_at), estimated=True)
-            run = arrivals[station_idx + 1] - departed_at
             geometry = self._segment_geometry(j, station_idx)
-            for point, distance_fraction in zip(geometry, _distance_fractions(geometry)):
-                self._emit_at(
-                    j, point[0], point[1], int(departed_at + run * distance_fraction), estimated=True,
-                )
+            for lat, lon, ts in _timed_path(geometry, departed_at, arrivals[station_idx + 1]):
+                self._emit_at(j, lat, lon, ts, estimated=True)
 
     async def alight(self) -> None:
         """Manual override: user says they got off at the leg's end station."""
@@ -671,12 +740,18 @@ class JourneyManager:
         if j.tracking_mode == "timer":
             total = max(j.leg.section_time, 60)
             progress = min((now - (j.leg_started_at or now)) / total, 1.0)
-            idx, lat, lon = self._timer_lerp(j, progress)
-            if idx > j.logged_idx:
-                self._log_segment(j, idx, now)
+            idx, fraction = self._timer_position(j, progress)
+            left_at = (j.leg_started_at or now) + total * idx / (len(j.leg.stations) - 1)
         else:
-            lat, lon, _ = self._interpolate(j, now)
-        self._emit_at(j, lat, lon, int(now), estimated=True)
+            idx, fraction = self._hop_position(j, now)
+            left_at = j.anchor_time if fraction else now
+        self._log_segment(j, idx, left_at)
+        if idx < len(j.leg.stations) - 1:
+            path = self._segment_geometry(j, idx, fraction=fraction)
+            # the stop may have been logged a moment after the train really left it
+            left_at = min(max(left_at, j.last_arrival_time or 0), now - 1)
+            for lat, lon, ts in _timed_path(path, left_at, now)[1:]:
+                self._emit_at(j, lat, lon, ts, estimated=True)
         self._stop_tracker()
         j.ended_early = True
         self.db.update_journey(j.id, ended_early=True)
@@ -1083,24 +1158,15 @@ class JourneyManager:
 
         start_t = j.last_arrival_time or now
         span = max(now - start_t, 1.0)
-        # points table is keyed by whole-second timestamps: never write more
-        # points than there are seconds in the segment
-        max_pts = max(min(len(pts), int(span)), 2)
-        if len(pts) > max_pts:
-            step = (len(pts) - 1) / (max_pts - 1)
-            pts = [pts[round(i * step)] for i in range(max_pts)]
+        timed = _timed_path(pts, start_t, start_t + span)
         log.debug(
             "journey %s: _log_segment logged_idx=%d->to_idx=%d shape_range=%s..%s raw_pts=%d written_pts=%d span=%.1fs",
-            j.id, j.logged_idx, to_idx, a, b, len(pts), max(len(pts) - (1 if j.logged_idx > 0 else 0), 0), span,
+            j.id, j.logged_idx, to_idx, a, b, len(pts), len(timed), span,
         )
-
-        n = len(pts)
-        fractions = _distance_fractions(pts)
-        for i, (lat, lon) in enumerate(pts):
+        for i, (lat, lon, ts) in enumerate(timed):
             if i == 0 and j.logged_idx > 0:
                 continue  # departure point was already written as the previous arrival
-            ts = int(start_t + span * fractions[i])
-            self._emit_at(j, lat, lon, ts, estimated=i < n - 1)
+            self._emit_at(j, lat, lon, ts, estimated=i < len(timed) - 1)
         j.logged_idx = to_idx
         j.last_arrival_time = now
 
@@ -1156,40 +1222,70 @@ class JourneyManager:
             return
 
         if j.transfer_started_at is None or j.transfer_started_at > now:
-            span = max(float(prev_leg.transfer_walk_time), 1.0)
-            start_t = now - span
+            start_t = now - max(float(prev_leg.transfer_walk_time), 1.0)
+            # never back into the ride before it
+            ridden = self.db.get_points(j.id, leg_idx=prev_leg_idx)
+            if ridden:
+                start_t = max(start_t, min(ridden[-1].ts, now - 1))
         else:
-            start_t = j.transfer_started_at
-            span = max(now - start_t, 1.0)
+            start_t = min(j.transfer_started_at, now - 1)
 
-        max_pts = max(min(len(pts), int(span)), 2)
-        if len(pts) > max_pts:
-            step = (len(pts) - 1) / (max_pts - 1)
-            pts = [pts[round(i * step)] for i in range(max_pts)]
-
+        timed = _timed_path(pts, start_t, now)
         log.debug(
             "journey %s: transfer walk after leg %d raw_pts=%d written_pts=%d span=%.1fs",
-            j.id, prev_leg_idx, len(prev_leg.transfer_walk_shape), max(len(pts) - 1, 0), span,
+            j.id, prev_leg_idx, len(pts), len(timed) - 1, now - start_t,
         )
-        fractions = _distance_fractions(pts)
-        for i, (lat, lon) in enumerate(pts):
-            if i == 0:
-                continue  # alight point was already written as the previous leg end
-            ts = int(start_t + span * fractions[i])
+        for lat, lon, ts in timed[1:]:  # alight point was already written as the previous leg end
             self._emit_at(j, lat, lon, ts, estimated=True, leg_idx=prev_leg_idx)
 
-    def _interpolate(self, j: ActiveJourney, now: float) -> tuple[float, float, bool]:
-        stations = j.leg.stations
-        a = stations[j.anchor_idx]
-        if j.anchor_phase == "station" or j.anchor_idx >= len(stations) - 1:
-            return a.lat, a.lon, False
-        b = stations[j.anchor_idx + 1]
-        seg_time = self._segment_seconds(j)
-        f = min((now - j.anchor_time) / seg_time, MAX_SEGMENT_FRACTION)
-        log.debug(
-            "journey %s: interpolate anchor_idx=%d %s->%s seg_time=%.1fs elapsed=%.1fs f=%.3f",
-            j.id, j.anchor_idx, a.name, b.name, seg_time, now - j.anchor_time, f,
+    def _make_room_after_previous_leg(
+        self, j: ActiveJourney, origin_arrival: float, observed_at: float,
+    ) -> float:
+        """Stop a rebuilt history from starting before the previous leg has ended.
+
+        A rider who presses 내렸어요 late is already on the next train, so its
+        history reaches back past that press and the two rides would take turns
+        second by second. The last real stop of the previous leg is known, and
+        so is this observation: the rest of that ride, the walk and this history
+        share the time between them. Returns the share of its own length this
+        history may keep.
+        """
+        ridden = self.db.get_points(j.id, leg_idx=j.leg_idx - 1)
+        if not ridden or ridden[-1].ts < origin_arrival:
+            return 1.0
+        ended = ridden[-1].ts
+        known = max((p.ts for p in ridden if not p.estimated and p.ts < ended), default=ridden[0].ts)
+        if known >= observed_at:
+            return 1.0  # contradicts the observation: nothing sensible to share
+        previous = j.itinerary.legs[j.leg_idx - 1]
+        share = (observed_at - known) / (
+            ended - known + previous.transfer_walk_time + observed_at - origin_arrival
         )
+        tail = [p for p in ridden if p.ts >= known]
+        self.db.delete_points(j.id, j.leg_idx - 1, after=known)
+        path = [[p.lat, p.lon] for p in tail]
+        for lat, lon, ts in _timed_path(path, known, known + (ended - known) * share)[1:]:
+            self._emit_at(j, lat, lon, ts, estimated=True, leg_idx=j.leg_idx - 1)
+        return share
+
+    def _hop_position(self, j: ActiveJourney, now: float) -> tuple[int, float]:
+        """Station last passed and the share of the next hop travelled, from the live anchor."""
+        if j.anchor_phase == "station" or j.anchor_idx >= len(j.leg.stations) - 1:
+            return j.anchor_idx, 0.0
+        seg_time = self._segment_seconds(j)
+        fraction = min((now - j.anchor_time) / seg_time, MAX_SEGMENT_FRACTION)
+        log.debug(
+            "journey %s: interpolate anchor_idx=%d seg_time=%.1fs elapsed=%.1fs f=%.3f",
+            j.id, j.anchor_idx, seg_time, now - j.anchor_time, fraction,
+        )
+        return j.anchor_idx, fraction
+
+    def _interpolate(self, j: ActiveJourney, now: float) -> tuple[float, float, bool]:
+        idx, f = self._hop_position(j, now)
+        a = j.leg.stations[idx]
+        if j.anchor_phase == "station" or idx >= len(j.leg.stations) - 1:
+            return a.lat, a.lon, False
+        b = j.leg.stations[idx + 1]
         return _lerp(a.lat, b.lat, f), _lerp(a.lon, b.lon, f), True
 
     async def _timer_update(self, j: ActiveJourney) -> None:
@@ -1224,11 +1320,14 @@ class JourneyManager:
 
     def _timer_lerp(self, j: ActiveJourney, progress: float) -> tuple[int, float, float]:
         """Station index and interpolated lat/lon for timer-mode progress (0..1)."""
-        stations = j.leg.stations
-        pos = progress * (len(stations) - 1)
-        idx = min(int(pos), len(stations) - 2)
-        a, b = stations[idx], stations[idx + 1]
-        return idx, _lerp(a.lat, b.lat, pos - idx), _lerp(a.lon, b.lon, pos - idx)
+        idx, f = self._timer_position(j, progress)
+        a, b = j.leg.stations[idx], j.leg.stations[idx + 1]
+        return idx, _lerp(a.lat, b.lat, f), _lerp(a.lon, b.lon, f)
+
+    def _timer_position(self, j: ActiveJourney, progress: float) -> tuple[int, float]:
+        pos = progress * (len(j.leg.stations) - 1)
+        idx = min(int(pos), len(j.leg.stations) - 2)
+        return idx, pos - idx
 
     def _emit(self, j: ActiveJourney, lat: float, lon: float, estimated: bool) -> None:
         self._emit_at(j, lat, lon, int(time.time()), estimated)

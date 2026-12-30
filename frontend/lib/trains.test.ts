@@ -88,6 +88,22 @@ describe("train positions", () => {
     expect(list([arriving("1", 2, "arrived")])[0]).toMatchObject({ position: [0, -20] });
   });
 
+  it("follows Tmap's track between earlier stops where a saved route has it", () => {
+    const track: Coordinate[] = [[0, -20], [5, -20], [5, -10], [0, -10]];
+    const curved = [{ ...before[0], track }, before[1]];
+    const [train] = list([arriving("1", 2, "departed")], [], { before: curved });
+    // 0.3 of the way: on the detour, not on the straight line between the stops
+    expect(train.position[0]).toBeCloseTo(5);
+    expect(train.heading).toBeCloseTo(90, 0);
+    expect(earlierPath(leg, curved)).toEqual([...track, [0, 0]]);
+  });
+
+  it("ignores a track that would skip over a stop without coordinates", () => {
+    const track: Coordinate[] = [[0, -20], [5, -15]];
+    const unknown = { name: "?", lat: null, lon: null };
+    expect(earlierPath(leg, [{ ...before[0], track }, unknown])).toEqual([[0, -20], [0, 0]]);
+  });
+
   it("falls back to straight lines between stations without a track shape", () => {
     const [train] = list([], [onboard("1", 1, "between")], {}, { ...leg, shape: [] });
     expect(train.position).toEqual([0, 5]);

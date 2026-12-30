@@ -1,4 +1,4 @@
-import { bearingDegrees, headingForLiveTrain, positionForLiveTrain } from "./geometry";
+import { headingForLiveTrain, pointAndHeadingAtDistanceFraction, positionForLiveTrain } from "./geometry";
 import type {
   ArrivingTrain,
   Coordinate,
@@ -32,16 +32,26 @@ function boardingPoint(leg: JourneyLegSnapshot): Coordinate {
   return [leg.stations[0].lat, leg.stations[0].lon];
 }
 
-function knownStops(before: EarlierStop[]): Array<{ track: number; point: Coordinate }> {
-  return before.flatMap((stop, index) =>
-    stop.lat === null || stop.lon === null
-      ? []
-      : [{ track: index - before.length, point: [stop.lat, stop.lon] as Coordinate }]);
+/** The way to boarding, one piece per pair of neighbouring stops whose place is known. */
+function earlierPieces(leg: JourneyLegSnapshot, before: EarlierStop[]): Array<{ from: number; to: number; path: Coordinate[] }> {
+  const stops = [
+    ...before.flatMap((stop, index) =>
+      stop.lat === null || stop.lon === null
+        ? []
+        : [{ at: index - before.length, point: [stop.lat, stop.lon] as Coordinate, track: stop.track ?? [] }]),
+    { at: 0, point: boardingPoint(leg), track: [] },
+  ];
+  return stops.slice(1).map((to, index) => {
+    const from = stops[index];
+    const tracked = from.track.length >= 2 && to.at === from.at + 1;
+    return { from: from.at, to: to.at, path: tracked ? from.track : [from.point, to.point] };
+  });
 }
 
-/** Straight line through the earlier stops, ending at boarding. */
+/** The line through the earlier stops, ending at boarding. */
 export function earlierPath(leg: JourneyLegSnapshot, before: EarlierStop[]): Coordinate[] {
-  return [...knownStops(before).map((stop) => stop.point), boardingPoint(leg)];
+  const points = [...earlierPieces(leg, before).flatMap((piece) => piece.path), boardingPoint(leg)];
+  return points.filter(([lat, lon], index) => index === 0 || lat !== points[index - 1][0] || lon !== points[index - 1][1]);
 }
 
 function lerp(a: Coordinate, b: Coordinate, f: number): Coordinate {
@@ -62,17 +72,14 @@ function placeOnLeg(leg: JourneyLegSnapshot, track: number): Placed {
 }
 
 function placeBeforeLeg(leg: JourneyLegSnapshot, before: EarlierStop[], track: number): Placed {
-  const stops = [...knownStops(before), { track: 0, point: boardingPoint(leg) }];
-  const next = stops.findIndex((stop) => stop.track > track);
-  const to = stops[next];
-  const from = stops[next - 1] ?? to;
-  const f = from === to ? 0 : (track - from.track) / (to.track - from.track);
-  // Held at the farthest known stop: face the one after it.
-  const facing = from === to ? stops[next + 1] : to;
-  return {
-    position: lerp(from.point, to.point, f),
-    heading: facing ? bearingDegrees(from.point, facing.point) : placeOnLeg(leg, 0).heading,
-  };
+  const pieces = earlierPieces(leg, before);
+  const piece = pieces.find(({ to }) => to > track);
+  if (!piece) {
+    return placeOnLeg(leg, 0);
+  }
+  // Farther back than any known stop: held at the farthest one.
+  const { position, heading } = pointAndHeadingAtDistanceFraction(piece.path, (track - piece.from) / (piece.to - piece.from));
+  return { position, heading: heading ?? 0 };
 }
 
 function whereApproaching(train: ArrivingTrain): string {

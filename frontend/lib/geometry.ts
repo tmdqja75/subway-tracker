@@ -55,7 +55,7 @@ export function bearingDegrees(from: Coordinate, to: Coordinate): number {
 }
 
 /** Point along the polyline at `fraction`, plus the local tangent heading of the segment it lands on. */
-function pointAndHeadingAtDistanceFraction(
+export function pointAndHeadingAtDistanceFraction(
   geometry: Coordinate[],
   fraction: number,
 ): { position: Coordinate; heading: number | undefined; segmentIndex: number } {

@@ -228,6 +228,8 @@ export interface EarlierStop {
   name: string;
   lat: number | null;
   lon: number | null;
+  /** Tmap's track to the next stop, empty when no saved route passes there. */
+  track?: Coordinate[];
 }
 
 export interface CurrentArrivalsResponse {

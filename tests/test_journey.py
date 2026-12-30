@@ -1998,3 +1998,115 @@ async def test_only_a_finished_journey_can_be_dismissed(manager):
     with pytest.raises(ValueError):
         manager.dismiss()
     assert manager.active is j
+
+
+# -- the recorded line follows Tmap's track ---------------------------------
+
+# Two sharp corners close to 양재, then a long straight run with needless vertices.
+CORNERED_HOP = [
+    [37.4837, 127.0354], [37.4860, 127.0354], [37.4860, 127.0380],
+    *[[37.4860 + 0.0010 * i / 20, 127.0380 + 0.0088 * i / 20] for i in range(1, 21)],
+]
+
+
+def _clock(monkeypatch, start: float):
+    class Clock:
+        now = start
+
+        @staticmethod
+        def time():
+            return Clock.now
+
+    monkeypatch.setattr(journey_mod, "time", Clock)
+    return Clock
+
+
+def test_timed_path_keeps_every_bend_when_seconds_are_short():
+    timed = journey_mod._timed_path(CORNERED_HOP, 100.0, 104.0)
+    assert [(lat, lon) for lat, lon, _ in timed][:3] == [tuple(p) for p in CORNERED_HOP[:3]]
+    assert timed[-1] == (*CORNERED_HOP[-1], 104)
+    assert len(timed) <= 5
+
+
+def test_timed_path_gives_close_vertices_their_own_second():
+    # three vertices within a metre would all land on the same second
+    pts = [[37.0, 127.0], [37.000001, 127.0], [37.000002, 127.000001], [37.000003, 127.000003], [37.02, 127.0]]
+    timed = journey_mod._timed_path(pts, 100.0, 160.0)
+    assert [list(p[:2]) for p in timed] == pts
+    seconds = [ts for *_, ts in timed]
+    assert seconds[0] == 100 and seconds[-1] == 160
+    assert len(set(seconds)) == len(pts) and seconds == sorted(seconds)
+    # the crowd may also sit at the far end
+    late = [ts for *_, ts in journey_mod._timed_path(pts[::-1], 100.0, 160.0)]
+    assert late[-1] == 160 and len(set(late)) == len(pts) and late == sorted(late)
+
+
+async def test_a_short_hop_still_records_the_corners(manager, monkeypatch):
+    clock = _clock(monkeypatch, 1_000_000.0)
+    monkeypatch.setattr(manager, "_start_tracker", lambda: None)
+    j = await manager.start_journey(make_itinerary(shape=[*CORNERED_HOP, [37.4909, 127.0553]]))
+    await manager.board("3001")
+    clock.now += 6
+    manager._log_segment(j, 1, clock.now)
+    recorded = [(p.lat, p.lon) for p in manager.db.get_points(j.id)]
+    assert (37.4860, 127.0354) in recorded and (37.4860, 127.0380) in recorded
+
+
+async def test_stopping_between_stations_records_the_track_travelled(manager, monkeypatch):
+    clock = _clock(monkeypatch, 1_000_000.0)
+    monkeypatch.setattr(manager, "_start_tracker", lambda: None)
+    monkeypatch.setattr(manager, "_start_push", lambda j: None)
+    j = await manager.start_journey(make_itinerary(shape=[*CORNERED_HOP, [37.4909, 127.0553]]))
+    await manager.board("3001")
+    j.anchor_phase, j.anchor_time = "segment", clock.now
+    clock.now += 60  # half of the 120 s hop
+    await manager.stop_and_send()
+    points = manager.db.get_points(j.id)
+    recorded = [(p.lat, p.lon) for p in points]
+    assert (37.4860, 127.0354) in recorded and (37.4860, 127.0380) in recorded
+    assert points[-1].ts == 1_000_060 and points[-1].estimated
+    assert 37.4860 < points[-1].lat < 37.4870  # on the straight run past the corners
+
+
+async def test_onboard_start_never_overlaps_the_previous_leg(manager, monkeypatch):
+    """Pressing 내렸어요 late, already on the next train, must not make the line double back."""
+    clock = _clock(monkeypatch, 1_000_000.0)
+    monkeypatch.setattr(manager, "_start_tracker", lambda: None)
+    itinerary = _transfer_itinerary()
+    track = [[37.4980, 127.0277], [37.4980, 127.0000], [37.4766, 127.0000], [37.4766, 126.9816]]
+    itinerary.legs[0].shape = track
+    j = await manager.start_journey(itinerary)
+    await manager.board(None)
+    clock.now = 1_000_600.0
+    await manager.alight()
+    clock.now = 1_000_610.0
+    await manager.begin_realtime_tracking_from_onboard(
+        OnboardTrain(
+            train_no="4001", line_name="4호선", terminus="서울역", direction_label="서울역 방면",
+            station_name="충무로", station_index=1, status="departed", observed_at=1_000_605,
+            matches_direction=True, is_express=False,
+        )
+    )
+    first, second = (manager.db.get_points(j.id, leg_idx=leg) for leg in (0, 1))
+    assert first[-1].ts < second[0].ts
+    assert second[-1] == TrackPoint(lat=37.5614, lon=126.9940, ts=1_000_605, estimated=False)
+    # nothing of either track or the walk between them is lost
+    assert [[p.lat, p.lon] for p in first] == [*track, *itinerary.legs[0].transfer_walk_shape[1:]]
+    assert [37.5200, 126.9880] in [[p.lat, p.lon] for p in second]
+
+
+def test_saved_tracks_cover_each_hop_in_both_directions(manager):
+    itinerary = make_itinerary(shape=[*CORNERED_HOP, [37.4909, 127.0553]])
+    manager.db.create_journey(itinerary, JourneyState.COMPLETED)
+    assert manager.track_between("3호선", "양재", "매봉") == CORNERED_HOP
+    assert manager.track_between("3호선", "매봉역", "양재") == CORNERED_HOP[::-1]
+    assert manager.track_between("3호선", "양재", "도곡") == []
+    assert manager.track_between("4호선", "양재", "매봉") == []
+
+
+async def test_searched_routes_also_provide_saved_tracks(manager):
+    assert manager.track_between("3호선", "양재", "매봉") == []
+    itinerary = make_itinerary(shape=[*CORNERED_HOP, [37.4909, 127.0553]])
+    manager.db.cache_route_options("양재", "3호선", "도곡", "3호선", [itinerary])
+    await manager.start_journey(make_itinerary())  # a new ride looks again
+    assert manager.track_between("3호선", "양재", "매봉") == CORNERED_HOP
