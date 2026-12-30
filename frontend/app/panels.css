@@ -654,3 +654,148 @@ button.station-sign__center {
 .send-progress::-moz-progress-bar {
   background: var(--ink);
 }
+.sheet__item:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Settings */
+.settings > h2 {
+  margin: 28px 0 6px;
+  font-size: 20px;
+  font-weight: 700;
+}
+.settings .panel__bar + h2 {
+  margin-top: 8px;
+}
+.settings ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.settings > .button {
+  width: 100%;
+  margin-top: 14px;
+  font-weight: 500;
+}
+.setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  min-height: 58px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--hair);
+  background: none;
+  color: var(--ink);
+  font: 500 18px var(--font);
+  text-align: left;
+}
+button.setting {
+  cursor: pointer;
+}
+.setting > :first-child {
+  flex: none;
+}
+button.setting > :first-child {
+  flex: 0 1 auto;
+}
+.setting .line-bar {
+  flex: none;
+  width: 112px;
+  height: 10px;
+}
+.setting__reason {
+  margin: 0 0 0 auto;
+  color: var(--soft);
+  font-size: 15px;
+  text-align: right;
+}
+.setting .button {
+  flex: none;
+  padding: 0;
+  font-size: 15px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.segments {
+  display: flex;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--fill);
+}
+.segments label {
+  position: relative;
+  cursor: pointer;
+}
+.segments input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.segments span {
+  display: grid;
+  place-items: center;
+  min-width: 48px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 9px;
+  color: var(--soft);
+}
+.segments input:checked + span {
+  background: var(--ink);
+  color: var(--panel);
+}
+.segments input:focus-visible + span {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.segments input:disabled + span {
+  opacity: 0.45;
+}
+.switch {
+  flex: none;
+  width: 52px;
+  height: 44px;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.switch i {
+  display: block;
+  height: 32px;
+  padding: 3px;
+  border-radius: 16px;
+  background: var(--passed);
+}
+.switch i::before {
+  content: "";
+  display: block;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--panel);
+  transition: transform 150ms;
+}
+.switch[aria-checked="true"] i {
+  background: var(--ink);
+}
+.switch[aria-checked="true"] i::before {
+  transform: translateX(20px);
+}
+.switch:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+@media (prefers-reduced-motion: reduce) {
+  .switch i::before {
+    transition: none;
+  }
+}

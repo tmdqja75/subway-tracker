@@ -78,7 +78,7 @@ describe("JourneyApp", () => {
 
     render(<JourneyApp />);
 
-    expect(screen.getByRole("region", { name: "도착 알림 설정" })).toBeVisible();
+    expect(screen.getByText("알림 받기")).toBeVisible();
   });
 
   it("uses the authoritative idle snapshot to show search and routes only on-train journeys to live tracking", () => {

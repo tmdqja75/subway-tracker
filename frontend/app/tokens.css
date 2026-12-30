@@ -25,6 +25,7 @@
   --fill: #edf1f4;
   --hair: #dce3e9;
   --danger: #c22f35;
+  --focus: #2f7fd6;
 }
 
 :root[data-theme="dark"] {
@@ -38,4 +39,5 @@
   --fill: #2c3b4a;
   --hair: #33434f;
   --danger: #ff8a8a;
+  --focus: #8cc4ff;
 }
