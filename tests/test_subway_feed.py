@@ -495,3 +495,44 @@ def test_onboard_candidates_place_an_express_between_planned_stops():
     (train,) = onboard_candidates_from_snapshot(_train_at("e"), _leg("9호선", "A", "D", "G"), now=1)
 
     assert (train.station_index, train.status, train.station_name) == (1, "departed", "D")
+
+
+def test_arrivals_include_every_approaching_train():
+    at = {"S0": "5", "S2": "4", "S3": "3", "S5": "2", "S6": "1"}
+    snapshot = [
+        StationSnapshot(
+            name=name, up=[],
+            dn=[TrainEntry(status="도착", kind="일반", dest="S8", no=at[name])] if name in at else [],
+        )
+        for name in (f"S{i}" for i in range(9))
+    ]
+
+    trains = arrivals_from_snapshot(snapshot, _leg("4호선", "S7", "S8"))
+
+    assert [(t.train_no, t.stations_away) for t in trains] == [
+        ("1", 1), ("2", 2), ("3", 4), ("4", 5), ("5", 7),
+    ]
+
+
+def _line_2(**train_at: int) -> list[StationSnapshot]:
+    """Main loop 0..42 plus a branch from 43; trains run in the +1 direction ("up")."""
+    return [
+        StationSnapshot(
+            name=f"역{i}",
+            up=[TrainEntry("도착", "일반", "성수", no) for no, idx in train_at.items() if idx == i],
+            dn=[TrainEntry("도착", "일반", "성수", f"dn-{no}") for no, idx in train_at.items() if idx == i],
+        )
+        for i in range(47)
+    ]
+
+
+def test_loop_line_does_not_list_trains_already_ahead():
+    trains = arrivals_from_snapshot(_line_2(behind=8, ahead=12), _leg("2호선", "역10", "역11"))
+
+    assert [t.train_no for t in trains] == ["behind"]
+
+
+def test_loop_line_does_not_list_branch_trains():
+    trains = arrivals_from_snapshot(_line_2(behind=12, branch=45), _leg("2호선", "역10", "역9"))
+
+    assert [t.train_no for t in trains] == ["dn-behind"]

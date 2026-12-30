@@ -290,8 +290,9 @@ def boarding_context_from_snapshot(
 
 
 def arrivals_from_snapshot(
-    snapshot: list[StationSnapshot], leg: SubwayLeg, limit: int = 3,
+    snapshot: list[StationSnapshot], leg: SubwayLeg,
 ) -> list[ArrivingTrain]:
+    """Every train still to reach the boarding station, nearest first."""
     line_key = leg.line_key or ""
 
     indices = _leg_station_indices(snapshot, leg)
@@ -300,6 +301,7 @@ def arrivals_from_snapshot(
     if direction is None or boarding_idx is None:
         return []
 
+    main_loop_end = _LOOP_WRAP.get(line_key, {}).get("forward_wrap", (len(snapshot), 0))[0]
     ranked: list[tuple[int, TrainEntry, bool]] = []
     for raw_idx, station in enumerate(snapshot):
         bucket = _train_bucket(line_key, station, direction)
@@ -309,6 +311,11 @@ def arrivals_from_snapshot(
             distance = _stations_between(line_key, raw_idx, boarding_idx, direction)
             if distance is None:
                 continue  # not behind the boarding station in this direction
+            ahead = _stations_between(line_key, boarding_idx, raw_idx, direction)
+            if ahead is not None and ahead < distance:
+                continue  # a loop line: it already passed and is nearer going away
+            if raw_idx > main_loop_end >= boarding_idx:
+                continue  # 2호선 branch shuttles never join the main loop
             ranked.append((distance, entry, False))
 
     # At the physical end of a line, the upstream feed still labels a train
@@ -344,7 +351,7 @@ def arrivals_from_snapshot(
             matches_direction=True,
             is_express=entry.kind == "급행",
         )
-        for distance, entry, turnback in ranked[:limit]
+        for distance, entry, turnback in ranked
     ]
 
 

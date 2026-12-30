@@ -8,7 +8,7 @@ from app.api import router
 from app.db import ROUTE_OPTIONS_CACHE_FORMAT_VERSION, Database
 from app.models import ArrivingTrain, Itinerary, LegStation, OnboardTrain, Station, SubwayLeg
 from app.stations import StationRegistry
-from app.subway_feed import SubwayApiError
+from app.subway_feed import StationSnapshot, SubwayApiError, TrainEntry
 from app.tmap import TmapError, TmapNoRouteError, TmapRouteSearchResult, reverse_itinerary
 
 
@@ -401,7 +401,7 @@ def test_arrivals_on_uncovered_leg_returns_both_empty_train_lists(tmp_path):
     response = TestClient(app).get("/api/journeys/current/arrivals")
 
     assert response.status_code == 200
-    assert response.json() == {"covered": False, "trains": [], "already_onboard": [], "context_before": []}
+    assert response.json() == {"covered": False, "trains": [], "already_onboard": [], "context_before": [], "before": []}
 
 
 def make_onboard_train(train_no: str = "onboard") -> OnboardTrain:
@@ -434,9 +434,9 @@ def test_arrivals_returns_stable_arrival_and_onboard_candidate_lists(tmp_path, m
         derived_from.append(("onboard", snapshot, current_leg, now))
         return [candidate]
 
-    def fake_context(snapshot, current_leg):
-        derived_from.append(("context", snapshot, current_leg))
-        return ["역삼", "선릉"]
+    def fake_context(snapshot, current_leg, window):
+        derived_from.append(("context", snapshot, current_leg, window))
+        return ["역삼", "사당"]
 
     monkeypatch.setattr("app.api.arrivals_from_snapshot", fake_arrivals)
     monkeypatch.setattr("app.api.onboard_candidates_from_snapshot", fake_onboard)
@@ -450,15 +450,55 @@ def test_arrivals_returns_stable_arrival_and_onboard_candidate_lists(tmp_path, m
         "covered": True,
         "trains": [arrival.model_dump()],
         "already_onboard": [candidate.model_dump()],
-        "context_before": ["역삼", "선릉"],
+        "context_before": ["역삼", "사당"],
+        "before": [
+            {"name": "역삼", "lat": None, "lon": None},
+            {"name": "사당", "lat": 37.4766, "lon": 126.9816},
+        ],
     }
     # one feed fetch per picker refresh; all three lists come from that snapshot
     assert manager.snapshot_calls == [10]
     assert derived_from == [
         ("arrivals", ["one-snapshot"], leg),
+        ("context", ["one-snapshot"], leg, 3),
         ("onboard", ["one-snapshot"], leg, 1_234),
-        ("context", ["one-snapshot"], leg),
     ]
+
+
+def _line_4_app(tmp_path, train_at: str) -> FastAPI:
+    """Stops S0..S7 then 사당; one train running toward 사당 from `train_at`."""
+    snapshot = [
+        StationSnapshot(
+            name=name, up=[],
+            dn=[TrainEntry("도착", "일반", "사당", "1")] if name == train_at else [],
+        )
+        for name in [*(f"S{i}" for i in range(6)), "강남", "S7", "사당"]
+    ]
+    leg = SubwayLeg(
+        route="수도권4호선", line_key="4호선", section_time=60, start_name="S7", end_name="사당",
+        stations=[
+            LegStation(index=0, name="S7", lat=37.4, lon=127.0),
+            LegStation(index=1, name="사당", lat=37.4768, lon=126.9817),
+        ],
+    )
+    return make_feed_app(tmp_path, FakeFeedManager(leg, snapshot=snapshot))
+
+
+def test_arrivals_response_includes_coordinates_of_earlier_stops(tmp_path):
+    def before(train_at):
+        body = TestClient(_line_4_app(tmp_path, train_at)).get("/api/journeys/current/arrivals").json()
+        return body["before"], body["context_before"]
+
+    near, context = before("강남")
+    assert near[-1] == {"name": "강남", "lat": 37.4980, "lon": 127.0277}
+    assert near[0] == {"name": "S4", "lat": None, "lon": None}
+    assert [stop["name"] for stop in near] == ["S4", "S5", "강남"] == context
+
+    # one stop beyond the farthest approaching train, or the end of the line
+    assert [stop["name"] for stop in before("S3")[0]] == ["S2", "S3", "S4", "S5", "강남"]
+    far, context = before("S0")
+    assert far[0]["name"] == "S0" and len(far) == 7
+    assert context == ["S4", "S5", "강남"]
 
 
 def test_arrivals_returns_502_when_feed_fails(tmp_path):
@@ -508,7 +548,7 @@ def test_retroactive_board_rejects_candidate_that_disappeared_since_listing(tmp_
 
     monkeypatch.setattr("app.api.arrivals_from_snapshot", lambda snapshot, leg: [arrival_card])
     monkeypatch.setattr("app.api.onboard_candidates_from_snapshot", fake_onboard)
-    monkeypatch.setattr("app.api.boarding_context_from_snapshot", lambda snapshot, leg: [])
+    monkeypatch.setattr("app.api.boarding_context_from_snapshot", lambda snapshot, leg, window: [])
     client = TestClient(make_feed_app(tmp_path, manager))
 
     listing = client.get("/api/journeys/current/arrivals")

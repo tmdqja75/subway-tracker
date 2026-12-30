@@ -272,27 +272,42 @@ async def current_journey(request: Request):
     return snap or {"state": "idle"}
 
 
+def _stop_with_coordinates(registry, name: str, line_key: str) -> dict:
+    station = registry.find(name, line_key)
+    return {
+        "name": name,
+        "lat": station.lat if station else None,
+        "lon": station.lon if station else None,
+    }
+
+
 @router.get("/journeys/current/arrivals")
 async def arrivals(request: Request):
-    """Closest trains approaching the current leg's boarding station."""
+    """Every train the rider could take on the current leg, and the stops before boarding."""
     manager = request.app.state.manager
     j = manager.active
     if not j:
         raise HTTPException(404, "no active journey")
     leg = j.leg
     if not leg.line_key:
-        return {"covered": False, "trains": [], "already_onboard": [], "context_before": []}
+        return {"covered": False, "trains": [], "already_onboard": [], "context_before": [], "before": []}
     log.info("subway api poll line=%s station=%s", leg.line_key, leg.start_name)
     # one snapshot serves all three lists
     snapshot = await _leg_snapshot(manager, ARRIVALS_SNAPSHOT_MAX_AGE)
+    trains = arrivals_from_snapshot(snapshot, leg)
+    # One stop past the farthest train, so a train between stops has track behind it.
+    farthest = max((train.stations_away or 0 for train in trains), default=0)
+    before = boarding_context_from_snapshot(snapshot, leg, max(farthest + 1, 3))
+    registry = request.app.state.stations
     return {
         "covered": True,
-        "trains": [train.model_dump() for train in arrivals_from_snapshot(snapshot, leg)],
+        "trains": [train.model_dump() for train in trains],
         "already_onboard": [
             train.model_dump()
             for train in onboard_candidates_from_snapshot(snapshot, leg, now=time.time())
         ],
-        "context_before": boarding_context_from_snapshot(snapshot, leg),
+        "context_before": before[-3:],
+        "before": [_stop_with_coordinates(registry, name, leg.line_key) for name in before],
     }
 
 
