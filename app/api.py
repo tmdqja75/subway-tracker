@@ -458,6 +458,15 @@ async def commit_timeline(request: Request):
     return {"ok": True}
 
 
+@router.post("/journeys/current/dismiss", response_model=OkResponse)
+async def dismiss(request: Request):
+    try:
+        request.app.state.manager.dismiss()
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    return OkResponse(ok=True)
+
+
 @router.post("/debug/journeys/{journey_id}/retry-push")
 async def retry_debug_journey_push(request: Request, journey_id: int):
     """Resend retained points for an eligible terminal debug-history journey."""

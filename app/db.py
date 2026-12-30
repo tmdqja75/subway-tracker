@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS journeys (
     tracking_mode TEXT,           -- realtime | timer
     leg_started_at INTEGER,
     history_estimated INTEGER NOT NULL DEFAULT 0,
+    ended_early INTEGER NOT NULL DEFAULT 0,
     error TEXT,
     error_reason TEXT,
     error_sent_points INTEGER,
@@ -133,6 +134,7 @@ class Database:
             ("transfer_sent_points", "INTEGER"),
             ("transfer_total_points", "INTEGER"),
             ("history_estimated", "INTEGER NOT NULL DEFAULT 0"),
+            ("ended_early", "INTEGER NOT NULL DEFAULT 0"),
         ):
             if column not in journey_columns:
                 self.conn.execute(f"ALTER TABLE journeys ADD COLUMN {column} {column_type}")

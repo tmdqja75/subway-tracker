@@ -64,6 +64,7 @@ def test_history_estimated_column_migrates_existing_journeys(tmp_path: Path):
     migrated = db.get_journey(1)
     assert migrated is not None
     assert migrated["history_estimated"] == 0
+    assert migrated["ended_early"] == 0
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -1916,3 +1917,84 @@ async def test_express_ride_is_tracked_to_its_real_end(manager, monkeypatch):
     position["at"] = "G"
     await manager._realtime_update(j)
     assert finished == [j]
+
+
+async def test_snapshot_carries_line_and_timing_details(manager):
+    await manager.start_journey(make_itinerary())
+
+    snap = manager.snapshot()
+
+    assert snap["leg"]["section_time"] == 240
+    assert (snap["trip"]["legs"][0]["line_key"], snap["trip"]["legs"][0]["section_time"]) == ("3호선", 240)
+    assert (snap["ended_early"], snap["merged"]) == (False, False)
+
+
+async def test_stopping_early_is_remembered_across_a_restart(manager, monkeypatch):
+    async def failing_push(*args, **kwargs):
+        raise ReittiError("down")
+
+    monkeypatch.setattr(journey_mod, "push_points", failing_push)
+    monkeypatch.setattr(manager, "_start_tracker", lambda: None)
+    j = await manager.start_journey(make_itinerary())
+    await manager.board("3001")
+    await manager.stop_and_send()
+    await manager._push_task
+    assert j.state == JourneyState.PUSH_FAILED
+    assert manager.snapshot()["ended_early"] is True
+
+    resumed = JourneyManager(manager.db, manager.settings)
+    resumed.resume_from_db()
+
+    assert resumed.snapshot()["ended_early"] is True
+
+
+async def _finish_ride(manager, monkeypatch) -> ActiveJourney:
+    async def fake_push(url, token, points, *, on_progress=None):
+        return len(points)
+
+    monkeypatch.setattr(journey_mod, "push_points", fake_push)
+    monkeypatch.setattr(manager, "_start_tracker", lambda: None)
+    j = await manager.start_journey(make_itinerary())
+    await manager.board("3001")
+    await manager.alight()
+    await manager._push_task
+    assert j.state == JourneyState.COMPLETED
+    return j
+
+
+async def test_merged_turns_true_only_after_a_successful_merge(manager, monkeypatch):
+    await _finish_ride(manager, monkeypatch)
+    outcomes = [ReittiError("down"), None]
+
+    async def fake_commit(*args):
+        outcome = outcomes.pop(0)
+        if outcome:
+            raise outcome
+
+    monkeypatch.setattr(journey_mod, "commit_workbench_patch", fake_commit)
+    assert manager.snapshot()["ended_early"] is False
+
+    with pytest.raises(ReittiError):
+        await manager.commit_to_timeline()
+    assert manager.snapshot()["merged"] is False
+
+    await manager.commit_to_timeline()
+    assert manager.snapshot()["merged"] is True
+
+
+async def test_dismiss_leaves_a_finished_journey_but_keeps_its_record(manager, monkeypatch):
+    j = await _finish_ride(manager, monkeypatch)
+
+    manager.dismiss()
+
+    assert manager.snapshot() is None
+    assert manager.db.get_journey(j.id)["state"] == "completed"
+
+
+async def test_only_a_finished_journey_can_be_dismissed(manager):
+    with pytest.raises(ValueError):
+        manager.dismiss()
+    j = await manager.start_journey(make_itinerary())
+    with pytest.raises(ValueError):
+        manager.dismiss()
+    assert manager.active is j

@@ -140,6 +140,8 @@ class ActiveJourney:
         # True only when this leg began from a live train already underway and
         # its earlier route was reconstructed from schedule/geometry data.
         self.history_estimated = False
+        self.ended_early = False  # stopped mid-route by the rider
+        self.merged = False  # in memory only: a restart drops completed journeys
         # interpolation anchor: index of segment start station, and whether the
         # train was last seen stopped at it (phase "station") or running past
         # it (phase "segment")
@@ -229,6 +231,7 @@ class JourneyManager:
         j.tracking_mode = row["tracking_mode"]
         j.leg_started_at = row["leg_started_at"]
         j.history_estimated = bool(row["history_estimated"])
+        j.ended_early = bool(row["ended_early"])
         j.error = row["error"]
         j.error_reason = row["error_reason"]
         j.error_sent_points = row["error_sent_points"]
@@ -675,6 +678,8 @@ class JourneyManager:
             lat, lon, _ = self._interpolate(j, now)
         self._emit_at(j, lat, lon, int(now), estimated=True)
         self._stop_tracker()
+        j.ended_early = True
+        self.db.update_journey(j.id, ended_early=True)
         self._start_push(j)
 
     async def cancel(self) -> None:
@@ -708,6 +713,14 @@ class JourneyManager:
             # Reitti's Workbench range is end-exclusive; include the final point.
             (points[-1].ts + 1) * 1000,
         )
+        j.merged = True
+
+    def dismiss(self) -> None:
+        """Leave a finished journey's screen; its record stays in the database."""
+        j = self._require_active()
+        if j.state != JourneyState.COMPLETED:
+            raise ValueError(f"nothing to dismiss in state {j.state}")
+        self.active = None
 
     async def retry_debug_push(self, journey_id: int) -> None:
         """Send retained points for an eligible terminal debug-history record."""
@@ -1399,6 +1412,7 @@ class JourneyManager:
                 "start": leg.start_name,
                 "end": leg.end_name,
                 "covered": leg.line_key is not None,
+                "section_time": leg.section_time,
                 "stations": [s.model_dump() for s in leg.stations],
                 "shape": leg.shape,
                 "transfer_walk_shape": leg.transfer_walk_shape,
@@ -1408,6 +1422,8 @@ class JourneyManager:
             "train": j.last_status.model_dump() if j.last_status else None,
             "tracking_mode": j.tracking_mode,
             "history_estimated": j.history_estimated,
+            "ended_early": j.ended_early,
+            "merged": j.merged,
             "point_count": self.db.point_count(j.id),
             "error": j.error,
             "transfer": transfer,
@@ -1415,6 +1431,8 @@ class JourneyManager:
                 "legs": [
                     {
                         "route": trip_leg.route,
+                        "line_key": trip_leg.line_key,
+                        "section_time": trip_leg.section_time,
                         "start": trip_leg.start_name,
                         "end": trip_leg.end_name,
                         "stations": [s.model_dump() for s in trip_leg.stations],

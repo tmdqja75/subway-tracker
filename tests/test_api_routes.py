@@ -1034,3 +1034,20 @@ def test_alarm_settings_default_save_and_reject_out_of_range(tmp_path):
         assert client.put("/api/settings/alarm", json=body).status_code == 422
     reopened = TestClient(make_app(Database(path)))
     assert reopened.get("/api/settings/alarm").json() == {"stops_before": 3, "include_transfers": False}
+
+
+def test_dismiss_answers_ok_or_409(tmp_path):
+    app = make_app(Database(tmp_path / "tracker.db"))
+    refused = []
+
+    def dismiss():
+        if refused:
+            raise ValueError("nothing to dismiss in state on_train")
+
+    app.state.manager.dismiss = dismiss
+    client = TestClient(app)
+
+    response = client.post("/api/journeys/current/dismiss")
+    assert (response.status_code, response.json()) == (200, {"ok": True})
+    refused.append(True)
+    assert client.post("/api/journeys/current/dismiss").status_code == 409
