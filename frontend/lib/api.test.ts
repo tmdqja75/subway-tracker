@@ -389,3 +389,46 @@ describe("rider API client", () => {
     expect(init.body === undefined ? undefined : JSON.parse(init.body)).toEqual(body);
   });
 });
+
+describe("getCurrentJourney on a dead connection", () => {
+  const sockets: FakeSocket[] = [];
+  class FakeSocket {
+    onmessage: ((event: { data: string }) => void) | null = null;
+    close = vi.fn();
+    constructor(public url: string) { sockets.push(this); }
+  }
+  const setUp = (fetchMock: typeof fetch) => {
+    vi.useFakeTimers();
+    sockets.length = 0;
+    vi.stubGlobal("WebSocket", FakeSocket);
+    vi.stubGlobal("fetch", fetchMock);
+  };
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("takes the answer from a socket when the request hangs, and lets the request run on", async () => {
+    let signal: AbortSignal | undefined;
+    setUp((_url, init) => { signal = init!.signal!; return new Promise(() => {}); });
+    const answer = getCurrentJourney(new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(1_499);
+    expect(sockets).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sockets.map(({ url }) => url)).toEqual([
+      `${window.location.origin.replace("http", "ws")}/api/journeys/current/socket`,
+    ]);
+    sockets[0].onmessage!({ data: '{"state":"idle"}' });
+    await expect(answer).resolves.toEqual({ state: "idle" });
+    expect(sockets[0].close).toHaveBeenCalled();
+    expect(signal!.aborted).toBe(false);
+  });
+
+  it("opens no socket after a quick answer or a cancelled request", async () => {
+    setUp(async () => new Response('{"state":"idle"}'));
+    await expect(getCurrentJourney()).resolves.toEqual({ state: "idle" });
+    vi.stubGlobal("fetch", () => new Promise(() => {}));
+    const controller = new AbortController();
+    void getCurrentJourney(controller.signal);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(sockets).toHaveLength(0);
+  });
+});

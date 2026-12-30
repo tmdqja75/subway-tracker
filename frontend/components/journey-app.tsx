@@ -53,7 +53,7 @@ function useInset(diagramOpen: boolean) {
 }
 
 export function JourneyApp() {
-  const { snapshot, error, refresh } = useCurrentJourney();
+  const { snapshot, error, retrying, refresh } = useCurrentJourney();
   const saved = useSavedRoutes();
   const display = useDisplaySettings();
   const { view, open, close } = useHashView();
@@ -103,13 +103,16 @@ export function JourneyApp() {
   return (
     <main aria-label="지하철 여정">
       <div inert={view !== null}>
-        <MapStage
-          inset={inset}
-          mapView={display.mapView}
-          onTrainTap={(id) => setTappedTrain({ id, at: Date.now() })}
-          scene={scene}
-          theme={display.resolvedTheme}
-        />
+        {/* The map is a big download. On a slow connection it would hold up the first answer. */}
+        {snapshot ? (
+          <MapStage
+            inset={inset}
+            mapView={display.mapView}
+            onTrainTap={(id) => setTappedTrain({ id, at: Date.now() })}
+            scene={scene}
+            theme={display.resolvedTheme}
+          />
+        ) : null}
         <button aria-label="설정" className="round-button settings-button" onClick={() => open("settings")} type="button">
           <svg aria-hidden="true" viewBox="0 0 24 24">
             <path d="M4 8h9M19 8h1M4 16h1M11 16h9" /><circle cx="16" cy="8" r="2.5" /><circle cx="8" cy="16" r="2.5" />
@@ -119,7 +122,9 @@ export function JourneyApp() {
           {error ? (
             <div className={snapshot ? "panel load-error load-error--over" : "panel load-error"} role="alert">
               <p>{error}</p>
-              <Button onClick={refresh} variant="ghost">다시 시도</Button>
+              <Button disabled={retrying} onClick={refresh} variant="ghost">
+                {retrying ? "다시 시도 중…" : "다시 시도"}
+              </Button>
             </div>
           ) : null}
           {isHome ? (

@@ -78,6 +78,13 @@ FastAPI remains authoritative for persisted journeys, tracking, transfers,
 retry state, and every `/api/*` contract. React owns only transient UI state.
 `useCurrentJourney` is the sole source for an active journey after reload;
 never introduce a second persisted journey state in the frontend.
+It makes three tries of up to 8 s before showing an error, and keeps retrying
+while one is up. The HTTP/2 connection from before the app was hidden is often
+dead, and WebKit keeps requests on it for about 13 s, so after 1.5 s
+`getCurrentJourney` also asks `/api/journeys/current/socket`: a WebSocket
+always gets a new connection. That route answers only the app's own origin.
+Nothing big may load before the first answer: the map waits for it, and the
+fonts are cut down (see `frontend/public/fonts/LICENSE.md`).
 
 **완료** calls `POST /api/journeys/current/dismiss`, which clears a `completed`
 journey from the manager and keeps its row. **나중에** on a failed transfer is
@@ -106,6 +113,8 @@ Production Compose binds the app to `127.0.0.1:8081`. On this host, Tailscale
 Serve owns the tailnet HTTPS listener on port 8081 and proxies it to that
 loopback target; do not change the Compose binding to all interfaces, which
 prevents OrbStack from publishing the port after Tailscale has claimed it.
+Keep Serve in `--https` mode: with `--tls-terminated-tcp`, the iPhone showed a
+"connection is not secure" page on every launch.
 
 Browser and install branding use Next's App Router metadata-file conventions:
 `frontend/app/icon.png` is the square favicon/manifest icon,

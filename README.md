@@ -103,6 +103,11 @@ target; keep the Compose binding on `127.0.0.1` so it does not conflict with
 the tailnet listener. Use an HTTPS reverse proxy or Tailscale Serve rather
 than exposing the app directly.
 
+The app is opened by its Tailscale name, which ordinary DNS doesn't know. In the
+Tailscale admin console under **DNS**, add a global nameserver and turn on
+**Override DNS servers**. Without it, an iPhone could stop finding the name after
+switching apps: every request then failed without reaching this server.
+
 ### App icon and iPhone home screen
 
 The Next.js static export supplies its browser favicon from

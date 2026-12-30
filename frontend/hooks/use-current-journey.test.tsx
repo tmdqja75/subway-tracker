@@ -197,41 +197,76 @@ describe("useCurrentJourney", () => {
     expect(consoleError).not.toHaveBeenCalled();
   });
 
-  it("retains the last valid snapshot after a transient error and retries at its active-state cadence", async () => {
+  /** Like fetch: never answers, and rejects once its signal is aborted. */
+  const hang = (signal?: AbortSignal) =>
+    new Promise<CurrentJourneyResponse>((_resolve, reject) => {
+      signal!.addEventListener("abort", () => reject(signal!.reason));
+    });
+  const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const message = "여정 정보를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.";
+
+  it.each([
+    ["on_train", snapshotFor("on_train")],
+    ["idle", idleJourneySnapshot],
+  ] as const)("recovers from one dropped request without an error (%s)", async (_state, snapshot) => {
     vi.useFakeTimers();
-    vi.mocked(getCurrentJourney)
-      .mockResolvedValueOnce(snapshotFor("on_train"))
-      .mockRejectedValueOnce(new Error("offline"))
-      .mockResolvedValueOnce(idleJourneySnapshot);
+    vi.mocked(getCurrentJourney).mockReset().mockResolvedValueOnce(snapshot)
+      .mockRejectedValueOnce(new Error("offline")).mockResolvedValue(snapshot);
     const { result } = renderHook(() => useCurrentJourney());
-
-    await flushPromises();
-    expect(result.current.snapshot).toEqual(snapshotFor("on_train"));
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5_000);
-    });
+    await pass(0);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await pass(0);
     expect(getCurrentJourney).toHaveBeenCalledTimes(2);
-    expect(result.current.snapshot).toEqual(snapshotFor("on_train"));
-    expect(result.current.loading).toBe(false);
-    const message = "여정 정보를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.";
-    expect(result.current.error).toBe(message);
+    expect(result.current).toMatchObject({ snapshot, error: null });
+    await pass(1_000);
+    expect(getCurrentJourney).toHaveBeenCalledTimes(3);
+    expect(result.current).toMatchObject({ snapshot, error: null, retrying: false });
+  });
 
-    // stays up while the next try is on its way, so it does not blink
-    const retry = deferred<CurrentJourneyResponse>();
-    vi.mocked(getCurrentJourney).mockReset().mockReturnValueOnce(retry.promise);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5_000);
-    });
-    expect(getCurrentJourney).toHaveBeenCalledTimes(1);
-    expect(result.current.error).toBe(message);
-    retry.resolve(idleJourneySnapshot);
-    await flushPromises();
-    expect(result.current).toMatchObject({
-      snapshot: idleJourneySnapshot,
-      loading: false,
-      error: null,
-    });
+  it("reports an error after two quick retries, keeps the snapshot, and clears itself even when idle", async () => {
+    vi.useFakeTimers();
+    vi.mocked(getCurrentJourney).mockReset().mockResolvedValueOnce(idleJourneySnapshot)
+      .mockRejectedValue(new Error("offline"));
+    const { result } = renderHook(() => useCurrentJourney());
+    await pass(0);
+    act(() => result.current.refresh());
+    await pass(3_999);
+    expect(result.current.error).toBeNull();
+    await pass(1);
+    expect(result.current).toMatchObject({ snapshot: idleJourneySnapshot, error: message, retrying: false });
+
+    vi.mocked(getCurrentJourney).mockResolvedValue(idleJourneySnapshot);
+    await pass(15_000);
+    expect(result.current.error).toBeNull();
+  });
+
+  it("replaces a request that hangs without an error", async () => {
+    vi.useFakeTimers();
+    vi.mocked(getCurrentJourney).mockReset().mockResolvedValueOnce(snapshotFor("on_train"))
+      .mockImplementationOnce(hang).mockResolvedValue(snapshotFor("on_train"));
+    const { result } = renderHook(() => useCurrentJourney());
+    await pass(0);
+    act(() => result.current.refresh());
+    await pass(8_999);
+    expect(getCurrentJourney).toHaveBeenCalledTimes(2);
+    await pass(1);
+    expect(getCurrentJourney).toHaveBeenCalledTimes(3);
+    expect(result.current).toMatchObject({ error: null, retrying: false });
+  });
+
+  it("says it is trying from the tap until the answer or the next failure", async () => {
+    vi.useFakeTimers();
+    vi.mocked(getCurrentJourney).mockReset().mockImplementation(hang);
+    const { result } = renderHook(() => useCurrentJourney());
+    const untilError = 8_000 + 1_000 + 8_000 + 3_000 + 8_000;
+    await pass(untilError - 1);
+    expect(result.current.error).toBeNull();
+    await pass(1);
+    expect(result.current).toMatchObject({ error: message, retrying: false });
+    act(() => result.current.refresh());
+    expect(result.current).toMatchObject({ error: message, retrying: true });
+    await pass(untilError);
+    expect(result.current).toMatchObject({ error: message, retrying: false });
   });
 
   it("asks at once when the page is shown again, but not when it is hidden", async () => {

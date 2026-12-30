@@ -197,8 +197,34 @@ export function startJourney(
   });
 }
 
+const SOCKET_DELAY_MS = 1_500;
+
+/**
+ * After the app was in the background its HTTP/2 connection is often dead, and
+ * WebKit keeps requests on it for about 13 s. A WebSocket always gets a new
+ * connection, so a slow request is also asked that way. The request itself runs
+ * on: waiting is what makes WebKit replace the dead connection for later ones.
+ */
 export function getCurrentJourney(signal?: AbortSignal): Promise<CurrentJourneyResponse> {
-  return requestJson<CurrentJourneyResponse>("/api/journeys/current", { method: "GET", signal });
+  return new Promise((resolve, reject) => {
+    let socket: WebSocket | undefined;
+    const timer = setTimeout(() => {
+      socket = new WebSocket(`${location.origin.replace(/^http/, "ws")}/api/journeys/current/socket`);
+      socket.onmessage = ({ data }: MessageEvent<string>) => {
+        stop();
+        resolve(JSON.parse(data));
+      };
+    }, SOCKET_DELAY_MS);
+    const stop = () => {
+      clearTimeout(timer);
+      socket?.close();
+      signal?.removeEventListener("abort", stop);
+    };
+    signal?.addEventListener("abort", stop);
+    requestJson<CurrentJourneyResponse>("/api/journeys/current", { method: "GET", signal })
+      .finally(stop)
+      .then(resolve, reject);
+  });
 }
 
 export function getCurrentArrivals(signal?: AbortSignal): Promise<CurrentArrivalsResponse> {

@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useEffect } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   addSavedRoute, getAlarmSettings, getCurrentArrivals, getCurrentJourney, getRouteHistory, getSavedRoutes,
@@ -139,22 +139,42 @@ describe("a failed send", () => {
 });
 
 describe("when the journey doesn't load", () => {
-  it("says so and offers no home screen", async () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+  /** Long enough for the quick retries to run out. */
+  const giveUp = () => act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+
+  it("says so, offers no home screen, and shows that a retry is under way", async () => {
     vi.mocked(getCurrentJourney).mockRejectedValue(new Error("offline"));
     render(<JourneyApp />);
-    await settle();
+    await giveUp();
     expect(screen.getByRole("alert")).toHaveTextContent("여정 정보를 불러오지 못했어요.");
     expect(region("저장한 경로")).toBeNull();
-    answer(riding);
+
+    vi.mocked(getCurrentJourney).mockReturnValue(new Promise(() => {}));
     await tap("다시 시도");
+    expect(button("다시 시도 중…")).toBeDisabled();
+
+    await refresh(riding);
     expect(region("타고 가는 중")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("leaves the connection to the first answer before loading the map", async () => {
+    vi.mocked(getCurrentJourney).mockReturnValue(new Promise(() => {}));
+    render(<JourneyApp />);
+    await giveUp();
+    expect(map.mounts).toBe(0);
+    await refresh(riding);
+    expect(map.mounts).toBe(1);
   });
 
   it("keeps the current screen when a later refresh fails", async () => {
     await open(riding);
     vi.mocked(getCurrentJourney).mockRejectedValue(new Error("offline"));
     await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(screen.queryByRole("alert")).toBeNull();
+    await giveUp();
     expect(screen.getByRole("alert")).toHaveTextContent("여정 정보를 불러오지 못했어요.");
     expect(region("타고 가는 중")).toBeInTheDocument();
   });

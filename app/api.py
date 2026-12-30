@@ -4,8 +4,9 @@ import logging
 import time
 from datetime import date as Date
 from datetime import time as Time
+from urllib.parse import urlsplit
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, WebSocket
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
@@ -331,6 +332,21 @@ async def start_journey(request: Request, body: StartJourneyRequest):
 async def current_journey(request: Request):
     snap = request.app.state.manager.snapshot()
     return snap or {"state": "idle"}
+
+
+@router.websocket("/journeys/current/socket")
+async def current_journey_socket(socket: WebSocket):
+    """The same answer once, for a browser whose HTTP/2 connection has died.
+
+    A WebSocket always gets a new connection. Any website can open one, so
+    only the app's own pages are answered.
+    """
+    if urlsplit(socket.headers.get("origin", "")).netloc != socket.headers.get("host"):
+        await socket.close(1008)
+        return
+    await socket.accept()
+    await socket.send_json(socket.app.state.manager.snapshot() or {"state": "idle"})
+    await socket.close()
 
 
 def _earlier_stop(request: Request, name: str, following: str, line_key: str) -> dict:

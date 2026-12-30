@@ -1,8 +1,10 @@
 import sqlite3
 from types import SimpleNamespace
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from app.api import router
 from app.db import ROUTE_OPTIONS_CACHE_FORMAT_VERSION, Database
@@ -1052,3 +1054,26 @@ def test_dismiss_answers_ok_or_409(tmp_path):
     assert (response.status_code, response.json()) == (200, {"ok": True})
     refused.append(True)
     assert client.post("/api/journeys/current/dismiss").status_code == 409
+
+
+def test_current_journey_socket_answers_like_the_get_route(tmp_path):
+    app = make_app(Database(tmp_path / "tracker.db"))
+    for snapshot in (None, {"state": "on_train", "journey_id": 7}):
+        app.state.manager.snapshot = lambda: snapshot
+        client = TestClient(app)
+        with client.websocket_connect(
+            "/api/journeys/current/socket", headers={"origin": "https://testserver"}
+        ) as socket:
+            assert socket.receive_json() == client.get("/api/journeys/current").json()
+
+
+@pytest.mark.parametrize("origin", ["https://evil.example", "https://testserver.evil.example", "null", None])
+def test_current_journey_socket_refuses_other_sites(tmp_path, origin):
+    """Browsers let any site open a WebSocket, so where the rider is must not leak through it."""
+    app = make_app(Database(tmp_path / "tracker.db"))
+    app.state.manager.snapshot = lambda: {"state": "on_train"}
+    with pytest.raises(WebSocketDisconnect):
+        with TestClient(app).websocket_connect(
+            "/api/journeys/current/socket", headers={"origin": origin} if origin else {}
+        ):
+            pass
