@@ -1,4 +1,5 @@
 import type {
+  AlarmSettings,
   BoardJourneyRequest,
   CurrentArrivalsResponse,
   CurrentJourneyResponse,
@@ -7,6 +8,7 @@ import type {
   OkResponse,
   RouteHistoryResponse,
   RouteSearchRequest,
+  SavedRoute,
   StartJourneyRequest,
   Station,
   TrackPoint,
@@ -31,7 +33,7 @@ export class ApiError extends Error {
 }
 
 interface RequestOptions {
-  method: "GET" | "POST" | "DELETE";
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   signal?: AbortSignal;
 }
@@ -114,6 +116,42 @@ export function searchRoutes(
 
 export function getRouteHistory(signal?: AbortSignal): Promise<RouteHistoryResponse> {
   return requestJson<RouteHistoryResponse>("/api/routes/history", { method: "GET", signal });
+}
+
+export function getSavedRoutes(signal?: AbortSignal): Promise<SavedRoute[]> {
+  return requestJson<SavedRoute[]>("/api/saved-routes", { method: "GET", signal });
+}
+
+export function addSavedRoute(
+  name: string,
+  itinerary: Itinerary,
+  signal?: AbortSignal,
+): Promise<SavedRoute> {
+  return requestJson<SavedRoute>("/api/saved-routes", {
+    method: "POST",
+    body: { name, itinerary },
+    signal,
+  });
+}
+
+export function renameSavedRoute(id: number, name: string, signal?: AbortSignal): Promise<SavedRoute> {
+  return requestJson<SavedRoute>(`/api/saved-routes/${id}`, { method: "PATCH", body: { name }, signal });
+}
+
+export function orderSavedRoutes(ids: number[], signal?: AbortSignal): Promise<SavedRoute[]> {
+  return requestJson<SavedRoute[]>("/api/saved-routes/order", { method: "PUT", body: { ids }, signal });
+}
+
+export function deleteSavedRoute(id: number, signal?: AbortSignal): Promise<OkResponse> {
+  return requestJson<OkResponse>(`/api/saved-routes/${id}`, { method: "DELETE", signal });
+}
+
+export function getAlarmSettings(signal?: AbortSignal): Promise<AlarmSettings> {
+  return requestJson<AlarmSettings>("/api/settings/alarm", { method: "GET", signal });
+}
+
+export function putAlarmSettings(settings: AlarmSettings, signal?: AbortSignal): Promise<AlarmSettings> {
+  return requestJson<AlarmSettings>("/api/settings/alarm", { method: "PUT", body: settings, signal });
 }
 
 export function getNotificationConfig(signal?: AbortSignal): Promise<WebPushConfigResponse> {
@@ -210,6 +248,10 @@ export function commitCurrentJourneyTimeline(signal?: AbortSignal): Promise<OkRe
     method: "POST",
     signal,
   });
+}
+
+export function dismissCurrentJourney(signal?: AbortSignal): Promise<OkResponse> {
+  return requestJson<OkResponse>("/api/journeys/current/dismiss", { method: "POST", signal });
 }
 
 export function getCurrentJourneyPoints(signal?: AbortSignal): Promise<TrackPoint[]> {

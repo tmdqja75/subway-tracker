@@ -60,7 +60,7 @@ afterEach(() => {
 describe("TrainPicker", () => {
   it("loads arrivals immediately and polls again every 15 seconds after each completed request", async () => {
     vi.useFakeTimers();
-    vi.mocked(getCurrentArrivals).mockResolvedValue({ covered: true, trains: [arrivingTrain], already_onboard: [], context_before: [] });
+    vi.mocked(getCurrentArrivals).mockResolvedValue({ covered: true, trains: [arrivingTrain], already_onboard: [], context_before: [], before: [] });
 
     render(<TrainPicker journey={awaitingSnapshot()} onJourneyRefresh={vi.fn()} />);
     await flushPromises();
@@ -93,13 +93,13 @@ describe("TrainPicker", () => {
     expect(secondSignal.aborted).toBe(false);
 
     await act(async () => {
-      second.resolve({ covered: true, trains: [{ ...arrivingTrain, train_no: "newest" }], already_onboard: [], context_before: [] });
+      second.resolve({ covered: true, trains: [{ ...arrivingTrain, train_no: "newest" }], already_onboard: [], context_before: [], before: [] });
       await Promise.resolve();
     });
     expect(screen.getByRole("button", { name: /newest/ })).toBeVisible();
 
     await act(async () => {
-      first.resolve({ covered: true, trains: [{ ...arrivingTrain, train_no: "stale" }], already_onboard: [], context_before: [] });
+      first.resolve({ covered: true, trains: [{ ...arrivingTrain, train_no: "stale" }], already_onboard: [], context_before: [], before: [] });
       await Promise.resolve();
     });
     expect(screen.queryByRole("button", { name: /stale/ })).not.toBeInTheDocument();
@@ -116,7 +116,7 @@ describe("TrainPicker", () => {
         { ...arrivingTrain, train_no: "message-only", stations_away: null, arrival_msg: "곧 도착" },
       ],
       already_onboard: [],
-      context_before: [],
+      context_before: [], before: [],
     });
 
     render(<TrainPicker journey={awaitingSnapshot()} onJourneyRefresh={vi.fn()} />);
@@ -149,7 +149,7 @@ describe("TrainPicker", () => {
           is_express: false,
         },
       ],
-      context_before: [],
+      context_before: [], before: [],
     });
     vi.mocked(boardCurrentJourney).mockResolvedValue({ ok: true });
 
@@ -183,7 +183,7 @@ describe("TrainPicker", () => {
       covered: true,
       trains: [{ ...arrivingTrain, train_no: "entering-from-context", stations_away: 0 }],
       already_onboard: [],
-      context_before: ["선릉", "삼성"],
+      context_before: ["선릉", "삼성"], before: [],
     });
 
     render(<TrainPicker journey={journey} onJourneyRefresh={vi.fn()} />);
@@ -232,7 +232,7 @@ describe("TrainPicker", () => {
 
   it("locks boarding while a cancellation is pending or confirmed", async () => {
     const cancel = deferred<{ ok: true }>();
-    vi.mocked(getCurrentArrivals).mockResolvedValue({ covered: true, trains: [arrivingTrain], already_onboard: [], context_before: [] });
+    vi.mocked(getCurrentArrivals).mockResolvedValue({ covered: true, trains: [arrivingTrain], already_onboard: [], context_before: [], before: [] });
     vi.mocked(cancelCurrentJourney).mockReturnValueOnce(cancel.promise);
     render(<TrainPicker journey={awaitingSnapshot()} onJourneyRefresh={vi.fn()} />);
 
@@ -261,7 +261,7 @@ describe("TrainPicker", () => {
 
   it("keeps boarding locked after success until a new journey leg is rendered", async () => {
     const board = deferred<{ ok: true }>();
-    vi.mocked(getCurrentArrivals).mockResolvedValue({ covered: true, trains: [arrivingTrain], already_onboard: [], context_before: [] });
+    vi.mocked(getCurrentArrivals).mockResolvedValue({ covered: true, trains: [arrivingTrain], already_onboard: [], context_before: [], before: [] });
     vi.mocked(boardCurrentJourney).mockReturnValueOnce(board.promise).mockResolvedValueOnce({ ok: true });
     const onJourneyRefresh = vi.fn();
     const { rerender } = render(<TrainPicker journey={awaitingSnapshot()} onJourneyRefresh={onJourneyRefresh} />);
@@ -301,7 +301,7 @@ describe("TrainPicker", () => {
     vi.mocked(boardCurrentJourney)
       .mockRejectedValueOnce(new ApiError("선택한 열차는 더 이상 탑승할 수 없어요.", 409))
       .mockResolvedValueOnce({ ok: true });
-    vi.mocked(getCurrentArrivals).mockResolvedValue({ covered: true, trains: [arrivingTrain], already_onboard: [], context_before: [] });
+    vi.mocked(getCurrentArrivals).mockResolvedValue({ covered: true, trains: [arrivingTrain], already_onboard: [], context_before: [], before: [] });
     render(<TrainPicker journey={awaitingSnapshot()} onJourneyRefresh={vi.fn()} />);
 
     fireEvent.click(await screen.findByRole("button", { name: /2221/ }));
@@ -331,7 +331,7 @@ describe("TrainPicker", () => {
     const board = deferred<{ ok: true }>();
     const onJourneyRefresh = vi.fn();
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    vi.mocked(getCurrentArrivals).mockResolvedValue({ covered: true, trains: [arrivingTrain], already_onboard: [], context_before: [] });
+    vi.mocked(getCurrentArrivals).mockResolvedValue({ covered: true, trains: [arrivingTrain], already_onboard: [], context_before: [], before: [] });
     vi.mocked(boardCurrentJourney).mockReturnValue(board.promise);
     const { unmount } = render(<TrainPicker journey={awaitingSnapshot()} onJourneyRefresh={onJourneyRefresh} />);
 

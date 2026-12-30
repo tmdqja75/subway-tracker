@@ -62,6 +62,8 @@ describe("CompletedJourneyMap", () => {
       },
       {
         route: "수도권9호선",
+        line_key: "9호선",
+        section_time: 600,
         start: "환승역",
         end: "종착역",
         shape: [[Number.NaN, 127.04] as Coordinate],

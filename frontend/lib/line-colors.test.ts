@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { getLineColor, LINE_COLOR_FALLBACK, LINE_COLORS, shortLineLabel } from "./line-colors";
+import { getLineColor, LINE_COLOR_FALLBACK, LINE_COLORS, shortLineLabel, textOnLine } from "./line-colors";
 
 describe("getLineColor", () => {
   it("resolves exact line_key values used by legs", () => {
@@ -46,5 +46,19 @@ describe("shortLineLabel", () => {
     expect(shortLineLabel("경인선")).toBe("1");
     expect(shortLineLabel("분당선")).toBe("수인");
     expect(shortLineLabel(null)).toBe("?");
+  });
+});
+
+describe("textOnLine", () => {
+  it("keeps the signs' white text wherever it stays readable", () => {
+    for (const color of ["#00A4E3", "#0052A4", "#00A84D", "#EF7C1C"]) {
+      expect(textOnLine(color), color).toBe("#FFFFFF");
+    }
+  });
+
+  it("switches to ink on pale lines", () => {
+    for (const color of ["#F5A200", "#77C4A3", "#B0CE18"]) {
+      expect(textOnLine(color), color).toBe("#14263B");
+    }
   });
 });

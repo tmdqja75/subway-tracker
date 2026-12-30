@@ -33,6 +33,8 @@ const completedTrip = {
   legs: [
     {
       route: "수도권2호선",
+      line_key: "2호선",
+      section_time: 1_380,
       start: "강남",
       end: "홍대입구",
       stations: legStations,
@@ -68,7 +70,7 @@ export const itineraries: Itinerary[] = [
     legs: [
       {
         route: "수도권2호선",
-        line_key: "2",
+        line_key: "2호선",
         mode: "SUBWAY",
         section_time: 1_380,
         start_name: "강남",
@@ -90,7 +92,7 @@ export const itineraries: Itinerary[] = [
     legs: [
       {
         route: "수도권9호선",
-        line_key: "9",
+        line_key: "9호선",
         mode: "SUBWAY",
         section_time: 1_380,
         start_name: "강남",
@@ -111,10 +113,11 @@ function baseJourney() {
     leg_count: 1,
     leg: {
       route: "수도권2호선",
-      line_key: "2",
+      line_key: "2호선",
       start: "강남",
       end: "홍대입구",
       covered: true,
+      section_time: 1_380,
       stations: legStations,
       shape: [],
       transfer_walk_shape: [],
@@ -124,6 +127,8 @@ function baseJourney() {
     train: null,
     tracking_mode: null,
     history_estimated: false,
+    ended_early: false,
+    merged: false,
     point_count: 0,
     error: null,
     trip: completedTrip,
@@ -328,7 +333,7 @@ export async function installMockBackend(page: Page, state: MockApiState) {
     }
     if (request.method() === "GET" && pathname === "/api/journeys/current/arrivals") {
       state.arrivalsRequests += 1;
-      await json(route, { covered: true, trains: arrivals, already_onboard: [], context_before: ["교대"] });
+      await json(route, { covered: true, trains: arrivals, already_onboard: [], context_before: ["교대"], before: [] });
       return;
     }
     if (request.method() === "POST" && pathname === "/api/journeys/current/board") {

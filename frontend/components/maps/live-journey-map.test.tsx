@@ -298,7 +298,7 @@ describe("LiveJourneyMap", () => {
   });
 
   it("uses the neutral fallback color for an unknown line key", async () => {
-    render(<LiveJourneyMap journeyLegKey="1:0" leg={activeJourneySnapshot.leg} train={activeJourneySnapshot.train} />);
+    render(<LiveJourneyMap journeyLegKey="1:0" leg={{ ...activeJourneySnapshot.leg, line_key: "모르는 노선" }} train={activeJourneySnapshot.train} />);
     await waitFor(() => expect(leaflet.polyline).toHaveBeenCalledTimes(2));
     expect(leaflet.polyline).toHaveBeenNthCalledWith(2, [], expect.objectContaining({ color: "#5B6570" }));
   });

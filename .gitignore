@@ -15,4 +15,7 @@ frontend/playwright-report/
 frontend/test-results/
 frontend/*.tsbuildinfo
 
+# Licensed for use, not redistribution (see frontend/public/fonts/LICENSE.md)
+frontend/public/fonts/*.woff2
+
 backups/

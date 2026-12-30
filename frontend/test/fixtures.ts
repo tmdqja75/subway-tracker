@@ -27,7 +27,7 @@ export const itinerary: Itinerary = {
   legs: [
     {
       route: "수도권2호선",
-      line_key: "2",
+      line_key: "2호선",
       mode: "SUBWAY",
       section_time: 420,
       start_name: "강남",
@@ -86,10 +86,11 @@ export const activeJourneySnapshot = {
   leg_count: 1,
   leg: {
     route: "수도권2호선",
-    line_key: "2",
+    line_key: "2호선",
     start: "강남",
     end: "역삼",
     covered: true,
+    section_time: 420,
     stations: itinerary.legs[0].stations,
     shape: itinerary.legs[0].shape,
     transfer_walk_shape: [],
@@ -99,6 +100,8 @@ export const activeJourneySnapshot = {
   train: trainStatus,
   tracking_mode: "realtime",
   history_estimated: false,
+  ended_early: false,
+  merged: false,
   point_count: 1,
   error: null,
   transfer: null,
@@ -106,6 +109,8 @@ export const activeJourneySnapshot = {
     legs: [
       {
         route: "수도권2호선",
+        line_key: "2호선",
+        section_time: 420,
         start: "강남",
         end: "역삼",
         stations: itinerary.legs[0].stations,
@@ -137,4 +142,5 @@ export const arrivalsResponse: CurrentArrivalsResponse = {
   trains: [arrivingTrain],
   already_onboard: [],
   context_before: [],
+  before: [],
 };

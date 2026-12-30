@@ -51,6 +51,17 @@ export interface Itinerary {
   is_reversed: boolean;
 }
 
+export interface SavedRoute {
+  id: number;
+  name: string;
+  itinerary: Itinerary;
+}
+
+export interface AlarmSettings {
+  stops_before: 1 | 2 | 3;
+  include_transfers: boolean;
+}
+
 export interface ArrivingTrain {
   train_no: string;
   line_name: string;
@@ -115,6 +126,7 @@ export interface JourneyLegSnapshot {
   start: string;
   end: string;
   covered: boolean;
+  section_time: number;
   stations: LegStation[];
   shape: Coordinate[];
   transfer_walk_shape: Coordinate[];
@@ -123,6 +135,8 @@ export interface JourneyLegSnapshot {
 
 export interface JourneyTripLeg {
   route: string;
+  line_key: string | null;
+  section_time: number;
   start: string;
   end: string;
   stations: LegStation[];
@@ -159,6 +173,10 @@ interface ActiveJourneySnapshotBase {
   train: TrainStatus | null;
   tracking_mode: TrackingMode | null;
   history_estimated: boolean;
+  /** The rider stopped before the planned end. */
+  ended_early: boolean;
+  /** This ride was merged into the Reitti timeline since the server started. */
+  merged: boolean;
   point_count: number;
   error: string | null;
   trip: JourneyTrip;
@@ -170,6 +188,8 @@ export type ActiveJourneySnapshot =
   | (ActiveJourneySnapshotBase & { state: "pushing"; transfer: TransferProgress })
   | (ActiveJourneySnapshotBase & { state: "completed"; transfer: TransferProgress })
   | (ActiveJourneySnapshotBase & { state: "push_failed"; transfer: PushFailureTransfer });
+
+export type OnTrainJourney = Extract<ActiveJourneySnapshot, { state: "on_train" }>;
 
 export interface IdleJourneySnapshot {
   state: "idle";
@@ -204,12 +224,20 @@ export interface JourneyStartedResponse {
   state: JourneyState;
 }
 
+export interface EarlierStop {
+  name: string;
+  lat: number | null;
+  lon: number | null;
+}
+
 export interface CurrentArrivalsResponse {
   covered: boolean;
   trains: ArrivingTrain[];
   already_onboard: OnboardTrain[];
   /** Station names before the boarding station, farthest to nearest (see /lib/boarding-line). */
   context_before: string[];
+  /** Stops before boarding, farthest to nearest, reaching past the farthest approaching train. */
+  before: EarlierStop[];
 }
 
 export interface WebPushSubscriptionKeysRequest {

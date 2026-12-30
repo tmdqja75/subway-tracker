@@ -2,17 +2,25 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   ApiError,
+  addSavedRoute,
   alightCurrentJourney,
   boardCurrentJourney,
   cancelCurrentJourney,
+  deleteSavedRoute,
+  dismissCurrentJourney,
+  getAlarmSettings,
   getCurrentArrivals,
   getCurrentJourney,
   getCurrentJourneyPoints,
   getNotificationConfig,
   getNotificationSubscriptionStatus,
   getRouteHistory,
+  getSavedRoutes,
   markCurrentJourneyMissed,
+  orderSavedRoutes,
+  putAlarmSettings,
   registerNotificationSubscription,
+  renameSavedRoute,
   retryCurrentJourneyPush,
   searchRoutes,
   searchStations,
@@ -353,5 +361,31 @@ describe("rider API client", () => {
 
   it("exports ApiError as the safe client error type", () => {
     expect(new ApiError("failure", 500)).toBeInstanceOf(Error);
+  });
+
+  it.each<[string, () => Promise<unknown>, string, string, unknown]>([
+    ["lists saved routes", () => getSavedRoutes(), "GET", "/api/saved-routes", undefined],
+    ["adds one", () => addSavedRoute("출근", itinerary), "POST", "/api/saved-routes", { name: "출근", itinerary }],
+    ["renames one", () => renameSavedRoute(3, "회사"), "PATCH", "/api/saved-routes/3", { name: "회사" }],
+    ["orders them", () => orderSavedRoutes([2, 1]), "PUT", "/api/saved-routes/order", { ids: [2, 1] }],
+    ["deletes one", () => deleteSavedRoute(3), "DELETE", "/api/saved-routes/3", undefined],
+    ["reads the alarm", () => getAlarmSettings(), "GET", "/api/settings/alarm", undefined],
+    [
+      "saves the alarm",
+      () => putAlarmSettings({ stops_before: 2, include_transfers: false }),
+      "PUT",
+      "/api/settings/alarm",
+      { stops_before: 2, include_transfers: false },
+    ],
+    ["dismisses a finished ride", () => dismissCurrentJourney(), "POST", "/api/journeys/current/dismiss", undefined],
+  ])("%s", async (_name, call, method, path, body) => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await call();
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect([url, init.method]).toEqual([path, method]);
+    expect(init.body === undefined ? undefined : JSON.parse(init.body)).toEqual(body);
   });
 });
