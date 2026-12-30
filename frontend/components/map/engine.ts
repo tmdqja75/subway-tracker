@@ -197,11 +197,12 @@ function buildEngine(container: HTMLElement, options: MapEngineOptions): MapEngi
       return;
     }
     const palette = PALETTE[theme];
+    const tint = (color: string) => (color === "passed" ? palette.passed : color);
     map.getSource<GeoJSONSource>("track")?.setData({
       type: "FeatureCollection",
       features: scene.lines.filter((line) => line.path.length >= 2).map((line) => ({
         type: "Feature",
-        properties: { color: line.color === "passed" ? palette.passed : line.color },
+        properties: { color: tint(line.color) },
         geometry: { type: "LineString", coordinates: line.path.map(toLngLat) },
       })),
     });
@@ -209,7 +210,7 @@ function buildEngine(container: HTMLElement, options: MapEngineOptions): MapEngi
       type: "FeatureCollection",
       features: scene.stops.map((stop) => ({
         type: "Feature",
-        properties: { color: stop.color, fill: palette.stop, large: stop.size === "large" },
+        properties: { color: tint(stop.color), fill: palette.stop, large: stop.size === "large" },
         geometry: { type: "Point", coordinates: toLngLat(stop.position) },
       })),
     });

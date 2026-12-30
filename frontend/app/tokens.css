@@ -8,7 +8,7 @@
 }
 @font-face {
   font-family: "Seoul Namsan";
-  src: url("/fonts/SeoulNamsan-Bold.woff2") format("woff2");
+  src: url("/fonts/SeoulNamsan-ExtraBold.woff2") format("woff2");
   font-weight: 600 800;
   font-display: swap;
 }
@@ -24,6 +24,7 @@
   --passed: #9db0bf;
   --fill: #edf1f4;
   --hair: #dce3e9;
+  --danger: #c22f35;
 }
 
 :root[data-theme="dark"] {
@@ -36,4 +37,5 @@
   --passed: #56687a;
   --fill: #2c3b4a;
   --hair: #33434f;
+  --danger: #ff8a8a;
 }

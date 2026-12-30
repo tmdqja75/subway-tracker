@@ -10,7 +10,7 @@ export interface MapScene {
     id: string;
     name: string;
     position: Coordinate;
-    color: string;
+    color: string | "passed";
     size: "small" | "large";
     label: boolean;
   }[];

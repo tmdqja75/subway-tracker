@@ -1,0 +1,317 @@
+/* Everything drawn over the map. */
+.panel {
+  position: absolute;
+  inset: auto 0 0;
+  background: var(--panel);
+  color: var(--ink);
+  font-family: var(--font);
+  box-shadow: 0 -4px 24px rgb(20 38 59 / 14%);
+}
+.panel__body {
+  padding: 18px 16px calc(env(safe-area-inset-bottom) + 20px);
+}
+.panel--sign .panel__body {
+  padding-top: 28px;
+}
+.panel__line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+  margin: 0 0 14px;
+  color: var(--soft);
+  font-size: 17px;
+}
+.panel__line b {
+  color: var(--ink);
+  font-size: 22px;
+  font-weight: 700;
+}
+.panel__line > :last-child:not(:first-child) {
+  flex: none;
+}
+.panel__note,
+.panel__error {
+  margin: -4px 0 14px;
+  color: var(--soft);
+  font-size: 15px;
+}
+.panel__error {
+  color: var(--danger);
+}
+.panel__actions {
+  display: flex;
+  gap: 10px;
+}
+.panel__actions > .button {
+  flex: 1;
+}
+.panel__actions > .action-menu__open:only-child {
+  margin-left: auto;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 56px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--ink);
+  color: var(--panel);
+  font: 700 18px var(--font);
+  cursor: pointer;
+}
+.button--secondary {
+  background: var(--fill);
+  color: var(--ink);
+}
+.button--ghost {
+  background: none;
+  color: var(--ink);
+}
+.button--danger {
+  background: var(--danger);
+  color: var(--panel);
+}
+.button:disabled,
+.action-menu__open:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Station sign */
+.station-sign {
+  display: grid;
+  grid-template: 52px / minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center; /* the taller plate hangs over the band equally */
+  gap: 10px;
+  padding: 0 14px;
+  background: var(--line);
+  color: var(--on-line);
+}
+.station-sign__side {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.2;
+  word-break: break-all;
+}
+.station-sign__side--next {
+  text-align: right;
+}
+.station-sign__center {
+  display: grid;
+  place-items: center;
+  height: 78px;
+  padding: 0 22px;
+  border: 5px solid var(--line);
+  border-radius: 40px;
+  background: var(--panel);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: var(--sign-size);
+  font-weight: 700;
+  white-space: nowrap;
+}
+button.station-sign__center {
+  cursor: pointer;
+}
+.station-sign__center[aria-expanded="true"] {
+  background: var(--ink);
+  color: var(--panel);
+}
+
+/* Line diagram */
+.line-diagram {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.line-diagram__track {
+  position: relative;
+}
+.line-diagram ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.line-diagram li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding-left: 46px;
+  color: var(--ink);
+  font-size: 15px;
+  white-space: nowrap;
+}
+.line-diagram li::before {
+  content: "";
+  position: absolute;
+  left: 18px;
+  width: 14px;
+  height: 14px;
+  border: 3px solid var(--line);
+  border-radius: 50%;
+  background: var(--panel);
+}
+.line-diagram li[data-state="passed"] {
+  color: var(--soft);
+}
+.line-diagram li[data-state="passed"]::before {
+  border-color: var(--passed);
+}
+.line-diagram li[data-state="current"] {
+  font-size: 18px;
+  font-weight: 700;
+}
+.line-diagram li[data-state="current"]::before {
+  background: var(--line);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--line) 25%, transparent);
+}
+.line-diagram li:last-child {
+  font-weight: 700;
+}
+.line-diagram__rail {
+  position: absolute;
+  left: 22px;
+  width: 6px;
+  background: var(--line);
+}
+.line-diagram__rail--passed {
+  background: var(--passed);
+}
+.line-diagram__car {
+  position: absolute;
+  left: 13px;
+  width: 24px;
+  height: 26px;
+  margin-top: 9px;
+  border: 2px solid var(--panel);
+  border-radius: 7px 7px 5px 5px;
+  background: var(--ink);
+}
+.line-diagram__car::after {
+  content: "";
+  position: absolute;
+  inset: 4px 3px auto;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--water);
+}
+.line-diagram__train {
+  position: absolute;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: 700 15px var(--font);
+  cursor: pointer;
+}
+.line-diagram__train span {
+  padding: 8px 14px;
+  border-radius: 18px;
+  background: var(--fill);
+}
+.line-diagram__train[data-ahead] span {
+  color: var(--soft);
+}
+.line-diagram__train[aria-pressed="true"] span {
+  background: var(--ink);
+  color: var(--panel);
+}
+
+.ride-stops {
+  position: absolute;
+  bottom: calc(100% + 28px);
+  left: 14px;
+  display: flex;
+  width: 200px;
+  /* 100% is the panel's own height; the rest keeps the map credit clear */
+  max-height: calc(100dvh - 100% - 28px - 52px - env(safe-area-inset-top));
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: 0 2px 14px rgb(20 38 59 / 14%);
+}
+.ride-stops .line-diagram {
+  flex: 1;
+  padding: 6px 0;
+}
+
+.line-bar {
+  display: flex;
+  height: 12px;
+  overflow: hidden;
+  border-radius: 6px;
+}
+.line-bar i {
+  flex: 0 1 0;
+}
+
+/* Menu and questions */
+.action-menu__open {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: var(--fill);
+  color: var(--ink);
+  cursor: pointer;
+}
+.action-menu__open svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+}
+.sheet {
+  width: min(100%, 440px);
+  max-width: none;
+  margin: auto auto 0;
+  padding: 0;
+  border: 0;
+  border-radius: 20px 20px 0 0;
+  background: var(--panel);
+  color: var(--ink);
+  font-family: var(--font);
+}
+.sheet::backdrop {
+  background: rgb(11 20 31 / 45%);
+}
+.sheet__body {
+  display: grid;
+  gap: 10px;
+  padding: 20px 16px calc(env(safe-area-inset-bottom) + 20px);
+}
+.sheet h2 {
+  margin: 0 0 8px;
+  font-size: 21px;
+  font-weight: 700;
+}
+.sheet__item {
+  height: 56px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: 500 18px var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+.sheet__item[data-danger] {
+  color: var(--danger);
+}
