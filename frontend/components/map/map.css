@@ -1,0 +1,121 @@
+.map-stage,
+.map-stage__canvas {
+  position: absolute;
+  inset: 0;
+}
+.map-stage {
+  background: var(--ground);
+}
+.map-stage[data-failed] .map-stage__canvas {
+  display: none;
+}
+.map-stage__canvas {
+  font-family: var(--font);
+}
+
+.round-button {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 2px 10px rgb(20 38 59 / 18%);
+  cursor: pointer;
+}
+.round-button svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.map-stage__locate {
+  position: absolute;
+  right: 16px;
+  top: calc(env(safe-area-inset-top) + 76px);
+}
+
+.map-labels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.map-stop,
+.map-train {
+  position: absolute;
+  top: 0;
+  left: 0;
+  white-space: nowrap;
+  font-family: var(--font);
+  line-height: 1.2;
+}
+.map-stop {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 700;
+  text-shadow: 0 0 2px var(--ground), 0 0 2px var(--ground), 0 0 3px var(--ground), 0 0 4px var(--ground);
+}
+.map-stop--large {
+  font-size: 17px;
+}
+.map-train {
+  /* 44px to touch; the pill drawn behind the text is smaller */
+  isolation: isolate;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  pointer-events: auto;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  font-weight: 700;
+}
+.map-train::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset-inline: 0;
+  height: 32px;
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: 0 2px 8px rgb(20 38 59 / 20%);
+}
+.map-train--quiet {
+  color: var(--soft);
+  font-weight: 500;
+}
+.map-train--selected {
+  color: var(--panel);
+  font-size: 17px;
+}
+.map-train--selected::before {
+  height: 38px;
+  border-radius: 19px;
+  background: var(--ink);
+}
+
+/* The map credit is required and stays visible. */
+.map-stage .maplibregl-ctrl-top-left {
+  top: env(safe-area-inset-top);
+}
+.map-stage .maplibregl-ctrl-attrib {
+  background: var(--panel);
+  color: var(--soft);
+  font-family: var(--font);
+}
+.map-stage .maplibregl-ctrl-attrib a {
+  color: inherit;
+}
+:root[data-theme="dark"] .map-stage .maplibregl-ctrl-attrib-button {
+  filter: invert(1);
+}

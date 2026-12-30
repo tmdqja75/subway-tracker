@@ -21,3 +21,12 @@ it("gives the same answer in any order", () => {
   const boxes = [box("a", 0, 1), box("b", 5, 1), box("c", 10, 1), box("d", 60, 1)];
   expect(placeLabels([...boxes].reverse(), 8)).toEqual(placeLabels(boxes, 8));
 });
+
+it("keeps labels on the screen when a side has room", () => {
+  expect(placeLabels([box("a", 0, 1, 40)], 8, 390)).toEqual({ a: "right" });
+  expect(placeLabels([box("a", 0, 1, 380)], 8, 390)).toEqual({ a: "left" });
+});
+
+it("still shows the most important label when neither side fits the screen", () => {
+  expect(placeLabels([box("a", 0, 1, 40)], 8, 80)).toEqual({ a: "left" });
+});
