@@ -197,7 +197,7 @@ function buildEngine(container: HTMLElement, options: MapEngineOptions): MapEngi
       return;
     }
     const palette = PALETTE[theme];
-    const tint = (color: string) => (color === "passed" ? palette.passed : color);
+    const tint = (color: string) => (color === "passed" || color === "ink" ? palette[color] : color);
     map.getSource<GeoJSONSource>("track")?.setData({
       type: "FeatureCollection",
       features: scene.lines.filter((line) => line.path.length >= 2).map((line) => ({

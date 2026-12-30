@@ -4,6 +4,7 @@ import type {
   CurrentArrivalsResponse,
   IdleJourneySnapshot,
   Itinerary,
+  SavedRoute,
   Station,
   TrackPoint,
   TrainStatus,
@@ -143,4 +144,32 @@ export const arrivalsResponse: CurrentArrivalsResponse = {
   already_onboard: [],
   context_before: [],
   before: [],
+};
+
+const commute = [
+  { line_key: "4호선", start: "상계", end: "동대문역사문화공원", section_time: 1_560 },
+  { line_key: "2호선", start: "동대문역사문화공원", end: "왕십리", section_time: 420 },
+  { line_key: "수인분당선", start: "왕십리", end: "선릉", section_time: 720 },
+];
+
+/** A saved route with two transfers. */
+export const savedRoute: SavedRoute = {
+  id: 7,
+  name: "출근",
+  itinerary: {
+    ...itinerary,
+    total_time: 3_100,
+    transfer_count: 2,
+    legs: commute.map(({ start, end, ...leg }, i) => ({
+      ...itinerary.legs[0],
+      ...leg,
+      start_name: start,
+      end_name: end,
+      stations: [
+        { index: 0, name: start, lat: 37 + i, lon: 127 },
+        { index: 1, name: end, lat: 37.9 + i, lon: 127 },
+      ],
+      shape: [[37 + i, 127], [37.5 + i, 127.1], [37.9 + i, 127]],
+    })),
+  },
 };

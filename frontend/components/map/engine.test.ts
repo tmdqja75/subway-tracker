@@ -129,6 +129,22 @@ describe("createMapEngine", () => {
     expect(fake.renderers).toHaveLength(1);
   });
 
+  it("recolors covered track and plain stops with the theme", () => {
+    const { engine, map } = start();
+    map.fire("style.load");
+    const scene = followScene(127.01);
+    engine.setScene({
+      ...scene,
+      lines: [{ ...scene.lines[0], color: "passed" }],
+      stops: [{ ...scene.stops[0], color: "ink" }],
+    });
+    const colors = () => ["track", "stops"].map((id) => map.sources[id].setData.mock.lastCall![0].features[0].properties.color);
+    expect(colors()).toEqual(["#9DB0BF", "#14263B"]);
+    engine.setTheme("dark");
+    map.fire("style.load");
+    expect(colors()).toEqual(["#56687A", "#F1F5F8"]);
+  });
+
   it("does nothing when the scene is the same", () => {
     const { engine, map } = start();
     map.fire("style.load");

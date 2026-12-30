@@ -5,11 +5,11 @@ export type MapTheme = "light" | "dark";
 export const PALETTE = {
   light: {
     ground: "#E8EDF0", water: "#BCD8E6", green: "#D3E4D3", land: "#E3E9ED", road: "#FFFFFF", casing: "#D5DDE3",
-    passed: "#9DB0BF", stop: "#FFFFFF", text: "#5A6B7D",
+    ink: "#14263B", passed: "#9DB0BF", stop: "#FFFFFF", text: "#5A6B7D",
   },
   dark: {
     ground: "#16212D", water: "#0D3148", green: "#182E2C", land: "#1A2633", road: "#2C3B4A", casing: "#16212D",
-    passed: "#56687A", stop: "#F1F5F8", text: "#A3B2C0",
+    ink: "#F1F5F8", passed: "#56687A", stop: "#F1F5F8", text: "#A3B2C0",
   },
 } as const;
 

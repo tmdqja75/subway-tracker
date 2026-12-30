@@ -4,13 +4,13 @@ import type { Coordinate } from "./types";
 export interface MapScene {
   /** The camera moves to a new view only when this changes. */
   key: string;
-  /** Later lines are drawn over earlier ones. "passed" is track already covered. */
+  /** Later lines are drawn over earlier ones. "passed" is track already covered; it and "ink" follow the theme. */
   lines: { id: string; path: Coordinate[]; color: string | "passed" }[];
   stops: {
     id: string;
     name: string;
     position: Coordinate;
-    color: string | "passed";
+    color: string | "passed" | "ink";
     size: "small" | "large";
     label: boolean;
   }[];

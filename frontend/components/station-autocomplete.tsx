@@ -180,7 +180,7 @@ export function StationAutocomplete({
       {selectedStation ? (
         <div className="station-autocomplete__selected">
           <p className="station-autocomplete__selection" id={selectedStationId} role="status">
-            <LineBadge line={selectedStation.line} /> 선택됨: {selectedStation.name} · {selectedStation.line}
+            <LineBadge line={selectedStation.line} />{selectedStation.name} {selectedStation.line}
           </p>
           <button className="station-autocomplete__reselect" onClick={reselectStation} type="button">
             다른 호선 선택

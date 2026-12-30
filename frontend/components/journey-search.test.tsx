@@ -143,8 +143,8 @@ describe("JourneySearch", () => {
     expect(screen.queryByText("도착역을 입력해 주세요.")).not.toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "출발역" })).toHaveValue("강남");
     expect(screen.getByRole("combobox", { name: "도착역" })).toHaveValue("홍대입구");
-    expect(screen.getByText("선택됨: 강남 · 2호선")).toBeVisible();
-    expect(screen.getByText("선택됨: 홍대입구 · 2호선")).toBeVisible();
+    expect(screen.getByText("강남 2호선")).toBeVisible();
+    expect(screen.getByText("홍대입구 2호선")).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "경로 찾기" }));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("경로를 찾지 못했어요."));
