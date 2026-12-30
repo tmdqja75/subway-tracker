@@ -1,12 +1,15 @@
 """SQLite persistence. Single-user scale: sync sqlite3 with short transactions."""
 
 import json
+import logging
 import sqlite3
 import time
 from pathlib import Path
 
-from .models import Itinerary, TrackPoint
+from .models import Itinerary, SavedRoute, TrackPoint
 from .stations import normalize_name
+
+log = logging.getLogger(__name__)
 
 ROUTE_OPTIONS_CACHE_FORMAT_VERSION = "5"
 
@@ -99,6 +102,13 @@ CREATE TABLE IF NOT EXISTS flights (
     committed_at INTEGER,
     last_error TEXT,
     last_error_reason TEXT
+);
+CREATE TABLE IF NOT EXISTS saved_routes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    itinerary_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL
 );
 """
 
@@ -290,6 +300,47 @@ class Database:
     def delete_flight(self, flight_id: int) -> None:
         self.conn.execute("DELETE FROM flights WHERE id = ?", (flight_id,))
         self.conn.commit()
+
+    def list_saved_routes(self) -> list[SavedRoute]:
+        routes = []
+        for row in self.conn.execute("SELECT * FROM saved_routes ORDER BY position, id"):
+            try:
+                routes.append(SavedRoute(id=row["id"], name=row["name"], itinerary=self.load_itinerary(row)))
+            except ValueError:  # bad JSON or a shape this version can't read
+                log.warning("skipping unreadable saved route id=%s", row["id"])
+        return routes
+
+    def get_saved_route(self, route_id: int) -> SavedRoute | None:
+        return next((route for route in self.list_saved_routes() if route.id == route_id), None)
+
+    def add_saved_route(self, name: str, itinerary: Itinerary) -> SavedRoute:
+        cur = self.conn.execute(
+            "INSERT INTO saved_routes (name, position, itinerary_json, created_at) "
+            "VALUES (?, (SELECT COALESCE(MAX(position), 0) + 1 FROM saved_routes), ?, ?)",
+            (name, itinerary.model_dump_json(), int(time.time())),
+        )
+        self.conn.commit()
+        return SavedRoute(id=cur.lastrowid, name=name, itinerary=itinerary)
+
+    def rename_saved_route(self, route_id: int, name: str) -> None:
+        self.conn.execute("UPDATE saved_routes SET name = ? WHERE id = ?", (name, route_id))
+        self.conn.commit()
+
+    def reorder_saved_routes(self, ids: list[int]) -> bool:
+        """False, changing nothing, unless ids is exactly the set the rider can see."""
+        if sorted(ids) != sorted(route.id for route in self.list_saved_routes()):
+            return False
+        self.conn.executemany(
+            "UPDATE saved_routes SET position = ? WHERE id = ?",
+            [(position, route_id) for position, route_id in enumerate(ids, 1)],
+        )
+        self.conn.commit()
+        return True
+
+    def delete_saved_route(self, route_id: int) -> bool:
+        cur = self.conn.execute("DELETE FROM saved_routes WHERE id = ?", (route_id,))
+        self.conn.commit()
+        return cur.rowcount > 0
 
     def create_journey(self, itinerary: Itinerary, state: str) -> int:
         cur = self.conn.execute(

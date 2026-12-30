@@ -14,6 +14,8 @@ from .models import (
     OkResponse,
     RouteHistoryItem,
     RouteHistoryResponse,
+    SavedRoute,
+    SavedRouteName,
     WebPushConfigResponse,
     WebPushSubscriptionDeleteRequest,
     WebPushSubscriptionRequest,
@@ -56,6 +58,19 @@ MAX_JOINED_ROUTES = 10
 
 class StartJourneyRequest(BaseModel):
     itinerary: Itinerary
+
+
+class CreateSavedRouteRequest(BaseModel):
+    name: SavedRouteName
+    itinerary: Itinerary
+
+
+class RenameSavedRouteRequest(BaseModel):
+    name: SavedRouteName
+
+
+class ReorderSavedRoutesRequest(BaseModel):
+    ids: list[int]
 
 
 class CreateFlightRequest(BaseModel):
@@ -223,6 +238,40 @@ async def route_history(request: Request):
         return items
 
     return RouteHistoryResponse(most_used=resolve(most_used), recent=resolve(recent))
+
+
+@router.get("/saved-routes", response_model=list[SavedRoute])
+async def list_saved_routes(request: Request):
+    return request.app.state.manager.db.list_saved_routes()
+
+
+@router.post("/saved-routes", response_model=SavedRoute)
+async def add_saved_route(request: Request, body: CreateSavedRouteRequest):
+    return request.app.state.manager.db.add_saved_route(body.name, body.itinerary)
+
+
+@router.put("/saved-routes/order", response_model=list[SavedRoute])
+async def reorder_saved_routes(request: Request, body: ReorderSavedRoutesRequest):
+    db = request.app.state.manager.db
+    if not db.reorder_saved_routes(body.ids):
+        raise HTTPException(409, "saved routes changed; reload the list")
+    return db.list_saved_routes()
+
+
+@router.patch("/saved-routes/{route_id}", response_model=SavedRoute)
+async def rename_saved_route(request: Request, route_id: int, body: RenameSavedRouteRequest):
+    db = request.app.state.manager.db
+    if db.get_saved_route(route_id) is None:
+        raise HTTPException(404, "saved route not found")
+    db.rename_saved_route(route_id, body.name)
+    return db.get_saved_route(route_id)
+
+
+@router.delete("/saved-routes/{route_id}", response_model=OkResponse)
+async def delete_saved_route(request: Request, route_id: int):
+    if not request.app.state.manager.db.delete_saved_route(route_id):
+        raise HTTPException(404, "saved route not found")
+    return OkResponse(ok=True)
 
 
 @router.get("/notifications/config", response_model=WebPushConfigResponse)
