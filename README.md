@@ -13,8 +13,8 @@ frontend served from the same app in production.
 | Source | Used for |
 |---|---|
 | Tmap Transit API (`transit/routes`) | route search, per-leg station lists + coordinates, leg travel times |
-| Seoul realtime subway position (OA-12764, `realtimePosition`) | tracking the boarded train and finding a correctly directed train already past the boarding station |
-| Seoul realtime station arrival (`realtimeStationArrival`, same key) | "closest approaching trains" picker |
+| Seoul realtime subway position (OA-12764, `realtimePosition`) | tracking the boarded train and showing every train you could take, before and after the boarding station |
+| OpenFreeMap (`tiles.openfreemap.org`, OpenStreetMap data) | the rider map's background, loaded by the browser; no key needed |
 | Station master CSV (OA-21232) | station-name autocomplete + geocoding search endpoints |
 | Reitti `POST /api/v1/ingest/owntracks` | final trace upload (one OwnTracks point per request; deduped by timestamp, so retries are safe) |
 | FlightAware AeroAPI `GET /flights/{ident}`, `/flights/{id}/track` | optional flight logging: look up a flight you took and fetch its recorded track (billed per call, about $0.017 per flight) |
@@ -129,12 +129,21 @@ To replace the icon everywhere:
    iPhone, remove the old Home Screen shortcut and use Safari's **Add to Home
    Screen** again after the deployment is reachable over HTTPS.
 
+### Fonts
+
+Signs use Seoul Namsan, whose license does not allow redistribution, so the two
+font files are not in git. Add them to a fresh checkout before building the
+image, as described in `frontend/public/fonts/LICENSE.md`. Without them the app
+uses the phone's own Korean font.
+
 ### iPhone destination notifications
 
-The persistent **알림 설정** control enables alerts for future journeys and is
-the only place that requests permission. Web Push needs HTTPS, a Safari Home
-Screen-installed app, and iOS/iPadOS 16.4+. Tapping an alert focuses or opens
-the active journey app; this version does not set an app-icon badge.
+**설정 → 알림 받기** turns on alerts for this phone and is the only place that
+asks for permission. Below it, choose how many stops before getting off the
+alert fires (1 to 3) and whether transfers alert too; these two apply to every
+device. Web Push needs HTTPS, a Safari Home Screen-installed app, and
+iOS/iPadOS 16.4+. Tapping an alert focuses or opens the app; it does not set an
+app-icon badge.
 
 Enable the control separately on every device or browser installation. Its
 state reflects that device's subscription, not other devices. Opening the app
@@ -153,11 +162,12 @@ WEB_PUSH_VAPID_PRIVATE_KEY=
 WEB_PUSH_VAPID_SUBJECT=mailto:you@example.com
 ```
 
-The tracker durably claims one non-blocking delivery attempt per eligible
-`SUBWAY` leg (including transfers) when its destination becomes the next stop.
-Bus, train, and ferry legs are excluded. Realtime alerts follow departure from
-the penultimate station; timer/fallback tracking uses the equivalent boundary.
-Push acceptance is an attempt, not proof iOS displayed an alert.
+The tracker sends at most one alert per subway leg, when the train leaves the
+stop you chose (one stop before by default). On a leg shorter than that, it
+fires as the train leaves the first station. Choosing **다른 열차를 탔어요**
+re-arms the alert. Bus, train, and ferry legs are excluded. Without live
+positions the timetable decides the moment. Push acceptance is an attempt, not
+proof iOS displayed an alert.
 
 Keep `./data`, the VAPID key pair, and the exact HTTPS origin (including port)
 stable across redeployments. A new origin or lost browser data requires setup
@@ -166,8 +176,8 @@ and re-enable notifications; other devices' subscriptions are not removed.
 Re-registration happens when the app is opened, not while it remains closed.
 
 For manual HTTPS iPhone acceptance: install/open the app from Home Screen, tap
-**알림 설정** and grant permission, test realtime/timer/transfer legs for exactly
-one `다음 역은 [station-name]이에요. 하차를 준비하세요.` alert each, confirm
+**설정 → 알림 받기** and grant permission, test realtime/timer/transfer legs for exactly
+one `곧 [station-name]에서 내려요. 하차를 준비하세요.` alert each, confirm
 non-subway legs do not alert, then tap an alert to focus the journey. Record
 only pass/fail and non-secret diagnostics.
 
@@ -244,6 +254,23 @@ request metrics to the shared Prometheus instance. Runtime data is
 bind-mounted from `./data` to `/app/data`, so the SQLite DB and station CSV
 persist outside the container.
 
+## Using the app
+
+- The map fills the screen and stays in place; a small panel below it changes
+  with the trip. The background loads from OpenFreeMap. If it can't load, the
+  panels still work.
+- **Saved routes** (**저장한 경로**) are listed on the first screen. One tap
+  starts the trip. Save one from the search results, and rename, reorder, or
+  delete them in **설정**.
+- **다른 역으로 가기** searches any other pair of stations, with up to three
+  **경유역** (via stations) and your recent routes.
+- Before boarding, the map shows every train you could take where it is now,
+  including ones that just left. Tap a train, or the station name for a list.
+- While riding, one train car marks your position. Tap the station name in the
+  middle of the sign to show or hide all the stops.
+- **설정** also has the alarm, light or dark theme, and tilted or flat map. The
+  theme and map view are kept per browser.
+
 ## How tracking works
 
 - You normally pick a train from the arrivals list at your boarding station.
@@ -252,10 +279,14 @@ persist outside the container.
   destination. The server then polls the Seoul position API for that train
   number and interpolates lat/lon between station coordinates by elapsed time
   (interpolated points are marked lower-accuracy for Reitti).
-- On the **탑승** line, the source feed's station-relative state is retained:
-  an arrived train is shown on that station, an approaching train in the
-  preceding segment, and a departed train in the following segment. The view
-  does not present an arrived train as if it were still between stations.
+- The train list keeps the feed's station-relative state: an arrived train sits
+  on its station, an approaching one just before it, a departed one just after.
+- The line on the map is Tmap's real track. Tmap describes only the stretch you
+  ride, so the track before your boarding station comes from routes you searched
+  or rode earlier. Where no saved route passes, that part is drawn straight.
+- Reitti receives the same track. Points are one per second, so when a hop has
+  more track points than seconds, the ones on straight stretches are left out
+  first and bends are kept.
 - The Seoul position feed provides only a current station-relative observation,
   not a historic departure/stop timeline. While a leg waits at the platform,
   the server polls the line every 15 s (for up to an hour, app open or not)
@@ -275,32 +306,29 @@ persist outside the container.
   90 s.
 - Arrival at the leg's last station auto-advances to the next leg's train
   picker (transfer) or finishes the journey and pushes to Reitti.
-- Manual overrides: "지금 내렸어요" (force alight), "열차 잘못 탔어요" (back to
-  picker), cancel.
+- Manual overrides while riding: **내렸어요** (got off), **다른 열차를 탔어요**
+  (back to the train list), **여기까지 저장하고 끝내기** (stop here and send what
+  was recorded), **여정 취소** (cancel).
+- If you press **내렸어요** late and the next train is already moving, the end of
+  the previous ride, the walk, and the new ride share that time, so the
+  recorded line never doubles back.
 - Lines the realtime API doesn't cover (and trains that vanish from the feed)
   fall back to time-based estimation using Tmap's leg travel time.
 - Journey state lives in SQLite; the server resumes tracking after a restart,
   and the frontend resumes whatever state the server reports on reload.
-- The first route-search screen also reads SQLite-backed saved routes. It
-  shows up to five **Most Used Route** choices (frequency-ranked) and five
-  distinct **Recent Route** choices (newest first). Selecting one restores
-  both stations and their saved line-specific station IDs before searching.
+- The search screen lists up to five distinct recent routes, newest first, from
+  both searches and rides. Selecting one fills in both stations with their lines.
 - Route search takes up to three optional **경유역** (via stations) via
-  `+ 경유역 추가`. Tmap has no waypoint support, so each hop is searched
+  **경유역 추가**. Tmap has no waypoint support, so each hop is searched
   (and cached) separately and the fastest 10 distinct combinations are shown.
   Bus itineraries are filtered out before joining, as in normal search.
   Joined routes show no fare, since Korean fares depend on total distance.
-- Once a journey's trace has been fully delivered, its completion dashboard
-  offers **"새 여정 시작하기"**. This returns the rider to the first
-  departure/destination search screen. Starting the next route preserves the
-  completed journey record for the debug history instead of marking it
-  cancelled.
-- If a Reitti delivery fails, the failure dashboard retains its retry control
-  and also offers **"데이터 나중에 다시 보내기"**. This temporarily returns to
-  the departure/destination station-selection screen without changing the
-  backend's `push_failed` snapshot; reload to return to the retained transfer
-  and retry it. Starting a different journey follows the single-active-journey
-  rule and cancels the prior failed journey.
+- When a trip has been sent, **완료** returns to the first screen; the trip stays
+  in the debug history. **타임라인에 합치기** adds it to the main Reitti timeline
+  and is never automatic.
+- If sending fails, **다시 보내기** retries. **나중에** hides the failure and shows
+  the first screen without changing anything on the server; reload to see it
+  again. Starting another trip cancels the failed one.
 
 ## Flight logging (optional)
 
