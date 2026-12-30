@@ -27,7 +27,7 @@ function onboard(train_no: string, station_index: number, status: OnboardTrain["
 }
 
 function list(trains: ArrivingTrain[], already_onboard: OnboardTrain[] = [], change: Partial<CurrentArrivalsResponse> = {}, on = leg) {
-  return selectableTrains(on, { covered: true, trains, already_onboard, context_before: [], before, ...change });
+  return selectableTrains(on, { covered: true, trains, already_onboard, before, ...change });
 }
 
 describe("selectableTrains", () => {

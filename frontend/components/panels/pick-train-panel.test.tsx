@@ -33,7 +33,7 @@ const ahead = (train_no: string, terminus: string, station_index: number): Onboa
   station_index, status: "arrived", observed_at: 0, matches_direction: true, is_express: false,
 });
 const list = (trains: ArrivingTrain[], already_onboard: OnboardTrain[] = []): CurrentArrivalsResponse => ({
-  covered: true, trains, already_onboard, context_before: [], before,
+  covered: true, trains, already_onboard, before,
 });
 const usual = list([coming("near", "오이도", 1), coming("far", "사당", 2)], [ahead("gone", "안산", 2)]);
 

@@ -226,4 +226,26 @@ describe("useCurrentJourney", () => {
       error: null,
     });
   });
+
+  it("asks at once when the page is shown again, but not when it is hidden", async () => {
+    vi.useFakeTimers();
+    vi.mocked(getCurrentJourney).mockResolvedValue(activeJourneySnapshot);
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    const { unmount } = renderHook(() => useCurrentJourney());
+    await flushPromises();
+
+    const turn = async (state: DocumentVisibilityState) => {
+      visibility.mockReturnValue(state);
+      document.dispatchEvent(new Event("visibilitychange"));
+      await flushPromises();
+    };
+    await turn("hidden");
+    expect(getCurrentJourney).toHaveBeenCalledTimes(1);
+    await turn("visible");
+    expect(getCurrentJourney).toHaveBeenCalledTimes(2);
+    unmount();
+    await turn("visible");
+    expect(getCurrentJourney).toHaveBeenCalledTimes(2);
+    visibility.mockRestore();
+  });
 });

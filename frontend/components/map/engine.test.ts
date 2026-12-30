@@ -257,6 +257,19 @@ describe("createMapEngine", () => {
     expect(handlers.onTrainTap).not.toHaveBeenCalled();
   });
 
+  it("moves a stop's name clear of a car standing there", () => {
+    const { engine, map } = start({ reducedMotion: true });
+    map.fire("style.load");
+    const nameAt = (lon: number) => {
+      engine.setScene(followScene(lon));
+      map.render();
+      return parseFloat(map.canvasContainer.querySelector<HTMLElement>(".map-stop")!.style.transform.slice("translate(".length));
+    };
+    const usual = nameAt(127.02); // 200px from the stop
+    expect(usual).toBe(187);
+    expect(nameAt(127)).toBeLessThanOrEqual(usual - 15);
+  });
+
   it("hides buildings and shops, and recolors the ground with the theme", () => {
     const { engine, map } = start();
     map.fire("style.load");

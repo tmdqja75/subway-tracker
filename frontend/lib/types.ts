@@ -234,8 +234,6 @@ export interface CurrentArrivalsResponse {
   covered: boolean;
   trains: ArrivingTrain[];
   already_onboard: OnboardTrain[];
-  /** Station names before the boarding station, farthest to nearest (see /lib/boarding-line). */
-  context_before: string[];
   /** Stops before boarding, farthest to nearest, reaching past the farthest approaching train. */
   before: EarlierStop[];
 }

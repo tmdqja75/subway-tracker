@@ -4,6 +4,7 @@
   inset: 0;
 }
 .map-stage {
+  isolation: isolate; /* nothing on the map rises above the panels */
   background: var(--ground);
 }
 .map-stage[data-failed] .map-stage__canvas {
@@ -38,7 +39,7 @@
 .map-stage__locate {
   position: absolute;
   right: 16px;
-  top: calc(env(safe-area-inset-top) + 76px);
+  top: calc(env(safe-area-inset-top) + 122px);
 }
 
 .map-labels {
@@ -107,6 +108,11 @@
 /* The map credit is required and stays visible. */
 .map-stage .maplibregl-ctrl-top-left {
   top: env(safe-area-inset-top);
+}
+@media (min-width: 900px) {
+  .map-stage .maplibregl-ctrl-top-left {
+    left: 420px; /* beside the panel column */
+  }
 }
 .map-stage .maplibregl-ctrl-attrib {
   background: var(--panel);

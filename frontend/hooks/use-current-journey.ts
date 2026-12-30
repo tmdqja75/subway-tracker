@@ -130,8 +130,16 @@ export function useCurrentJourney(): CurrentJourneyState {
   useEffect(() => {
     mountedRef.current = true;
     refresh();
+    // Phones pause timers while locked, so what is on screen may be old.
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        refresh();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
 
     return () => {
+      document.removeEventListener("visibilitychange", onVisible);
       mountedRef.current = false;
       requestSequenceRef.current += 1;
       clearScheduledRefresh();

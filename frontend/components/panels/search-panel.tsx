@@ -44,7 +44,6 @@ export function SearchPanel({ mode, onStarted, onSaved, onClose }: SearchPanelPr
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [naming, setNaming] = useState<Itinerary | null>(null);
-  const [saved, setSaved] = useState<Itinerary[]>([]);
   const controllerRef = useRef<AbortController | null>(null);
   const { run, locked, error: startError } = useLockedAction("");
 
@@ -184,11 +183,11 @@ export function SearchPanel({ mode, onStarted, onSaved, onClose }: SearchPanelPr
                 <button
                   aria-label={`${minutes(itinerary.total_time)} 경로 저장`}
                   className="bar-button"
-                  disabled={locked || saved.includes(itinerary)}
+                  disabled={locked}
                   onClick={() => setNaming(itinerary)}
                   type="button"
                 >
-                  <svg aria-hidden="true" data-filled={saved.includes(itinerary) || undefined} viewBox="0 0 24 24">
+                  <svg aria-hidden="true" viewBox="0 0 24 24">
                     <path d="M7 4h10v16l-5-4-5 4z" />
                   </svg>
                 </button>
@@ -210,11 +209,7 @@ export function SearchPanel({ mode, onStarted, onSaved, onClose }: SearchPanelPr
       {naming ? (
         <NameDialog
           onClose={() => setNaming(null)}
-          onSubmit={async (name) => {
-            const route = await addSavedRoute(name, naming);
-            setSaved((routes) => [...routes, naming]);
-            onSaved(route);
-          }}
+          onSubmit={async (name) => onSaved(await addSavedRoute(name, naming))}
           title="경로 이름"
         />
       ) : null}

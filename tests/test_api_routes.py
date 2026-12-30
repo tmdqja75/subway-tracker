@@ -401,7 +401,7 @@ def test_arrivals_on_uncovered_leg_returns_both_empty_train_lists(tmp_path):
     response = TestClient(app).get("/api/journeys/current/arrivals")
 
     assert response.status_code == 200
-    assert response.json() == {"covered": False, "trains": [], "already_onboard": [], "context_before": [], "before": []}
+    assert response.json() == {"covered": False, "trains": [], "already_onboard": [], "before": []}
 
 
 def make_onboard_train(train_no: str = "onboard") -> OnboardTrain:
@@ -450,7 +450,6 @@ def test_arrivals_returns_stable_arrival_and_onboard_candidate_lists(tmp_path, m
         "covered": True,
         "trains": [arrival.model_dump()],
         "already_onboard": [candidate.model_dump()],
-        "context_before": ["역삼", "사당"],
         "before": [
             {"name": "역삼", "lat": None, "lon": None},
             {"name": "사당", "lat": 37.4766, "lon": 126.9816},
@@ -487,18 +486,17 @@ def _line_4_app(tmp_path, train_at: str) -> FastAPI:
 def test_arrivals_response_includes_coordinates_of_earlier_stops(tmp_path):
     def before(train_at):
         body = TestClient(_line_4_app(tmp_path, train_at)).get("/api/journeys/current/arrivals").json()
-        return body["before"], body["context_before"]
+        return body["before"]
 
-    near, context = before("강남")
+    near = before("강남")
     assert near[-1] == {"name": "강남", "lat": 37.4980, "lon": 127.0277}
     assert near[0] == {"name": "S4", "lat": None, "lon": None}
-    assert [stop["name"] for stop in near] == ["S4", "S5", "강남"] == context
+    assert [stop["name"] for stop in near] == ["S4", "S5", "강남"]
 
     # one stop beyond the farthest approaching train, or the end of the line
-    assert [stop["name"] for stop in before("S3")[0]] == ["S2", "S3", "S4", "S5", "강남"]
-    far, context = before("S0")
+    assert [stop["name"] for stop in before("S3")] == ["S2", "S3", "S4", "S5", "강남"]
+    far = before("S0")
     assert far[0]["name"] == "S0" and len(far) == 7
-    assert context == ["S4", "S5", "강남"]
 
 
 def test_arrivals_returns_502_when_feed_fails(tmp_path):

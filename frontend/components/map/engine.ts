@@ -47,6 +47,7 @@ const CAR_PIXELS = 38;
 const TAP_RADIUS = 24;
 const LABEL_GAP = 13;
 const TRAIN_LABEL_EXTRA = 9; // a car is wider than a stop dot
+const CROWDED_LABEL_EXTRA = 18; // a stop with a car standing on it
 const TILE_SIZE = 512;
 const EARTH_CIRCUMFERENCE = 40_075_017;
 
@@ -317,6 +318,8 @@ function buildEngine(container: HTMLElement, options: MapEngineOptions): MapEngi
     }
     const now = performance.now();
     const boxes: LabelBox[] = [];
+    const extras = new Map<string, number>();
+    const parked = [...cars.values()].flatMap((car) => toScreen(poseAt(car, now).position) ?? []);
     for (const { element, box, extra, trainId } of labels.values()) {
       const car = trainId === undefined ? undefined : cars.get(trainId);
       const position = car ? poseAt(car, now).position : scene.stops.find((stop) => `stop:${stop.id}` === box.id)?.position;
@@ -326,15 +329,17 @@ function buildEngine(container: HTMLElement, options: MapEngineOptions): MapEngi
         continue;
       }
       if (box.width === 0) {
-        box.width = element.offsetWidth + extra;
+        box.width = element.offsetWidth;
         box.height = element.offsetHeight;
       }
-      boxes.push({ ...box, x: point.x, y: point.y });
+      const crowded = !car && parked.some((at) => Math.hypot(at.x - point.x, at.y - point.y) < CAR_PIXELS);
+      extras.set(box.id, crowded ? CROWDED_LABEL_EXTRA : extra);
+      boxes.push({ ...box, width: box.width + extras.get(box.id)!, x: point.x, y: point.y });
     }
     const sides = placeLabels(boxes, LABEL_GAP, map.getContainer().clientWidth);
     for (const { id, x, y, width, height } of boxes) {
-      const { element, extra } = labels.get(id)!;
-      const left = sides[id] === "right" ? x + LABEL_GAP + extra : x - LABEL_GAP - width;
+      const { element } = labels.get(id)!;
+      const left = sides[id] === "right" ? x + LABEL_GAP + extras.get(id)! : x - LABEL_GAP - width;
       element.style.visibility = sides[id] === "hidden" ? "hidden" : "visible";
       element.style.transform = `translate(${Math.round(left)}px, ${Math.round(y - height / 2)}px)`;
     }

@@ -161,7 +161,6 @@ describe("choosing a result", () => {
     expect(vi.mocked(addSavedRoute).mock.calls[0].slice(0, 2)).toEqual(["출근", savedRoute.itinerary]);
     expect(calls.onSaved).toHaveBeenCalledExactlyOnceWith(savedRoute);
     expect(startJourney).not.toHaveBeenCalled();
-    expect(button("52분 경로 저장")).toBeDisabled();
   });
 
   it("only saves when opened from settings", async () => {

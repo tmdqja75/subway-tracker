@@ -1,12 +1,15 @@
 import { expect, test } from "@playwright/test";
 
-test("renders the visible Subway Tracker application shell", async ({ page }) => {
+import { mockApi, serve } from "../../e2e/fixtures";
+
+test("says when the journey can't be loaded instead of offering a new one", async ({ page }) => {
+  await serve(page, mockApi());
+  await page.route("**/api/journeys/current", (route) => route.fulfill({ status: 503, body: "" }));
   await page.goto("/");
 
   await expect(page).toHaveTitle("Subway Tracker");
-  const main = page.locator("main");
-  await expect(main).toHaveCount(1);
-  await expect(main).toHaveClass("app-shell");
-  await expect(main).toBeVisible();
-  await expect(main.getByRole("heading", { level: 1, name: "도시를 따라, 더 편안하게." })).toBeVisible();
+  await expect(page.getByRole("main", { name: "지하철 여정" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "여정 정보를 불러오지 못했어요." })).toBeVisible();
+  await expect(page.getByRole("button", { name: "다시 시도" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "저장한 경로" })).toHaveCount(0);
 });

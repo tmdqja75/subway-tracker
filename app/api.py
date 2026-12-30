@@ -351,7 +351,7 @@ async def arrivals(request: Request):
         raise HTTPException(404, "no active journey")
     leg = j.leg
     if not leg.line_key:
-        return {"covered": False, "trains": [], "already_onboard": [], "context_before": [], "before": []}
+        return {"covered": False, "trains": [], "already_onboard": [], "before": []}
     log.info("subway api poll line=%s station=%s", leg.line_key, leg.start_name)
     # one snapshot serves all three lists
     snapshot = await _leg_snapshot(manager, ARRIVALS_SNAPSHOT_MAX_AGE)
@@ -367,7 +367,6 @@ async def arrivals(request: Request):
             train.model_dump()
             for train in onboard_candidates_from_snapshot(snapshot, leg, now=time.time())
         ],
-        "context_before": before[-3:],
         "before": [_stop_with_coordinates(registry, name, leg.line_key) for name in before],
     }
 
