@@ -1783,3 +1783,51 @@ async def test_onboard_inference_logs_inferred_and_schedule_times(manager, monke
     assert "train=3001" in line
     assert "양재 arrival 09:16:47 (shifted; schedule 09:15:55)" in line
     assert "양재 departure 09:17:17 (snapshot; schedule 09:16:25)" in line
+
+
+async def test_express_ride_is_tracked_to_its_real_end(manager, monkeypatch):
+    """An express leg lists only its stops; the feed reports every station."""
+    line = ["A", "b", "c", "D", "e", "f", "G"]
+    position = {"at": "A", "status": "도착"}
+
+    async def fake_fetch(base_url, line_id):
+        return [
+            StationSnapshot(
+                name=name, up=[],
+                dn=[TrainEntry(status=position["status"], kind="급행", dest="G", no="1")]
+                if name == position["at"] else [],
+            )
+            for name in line
+        ]
+
+    monkeypatch.setattr("app.subway_feed.fetch_line_snapshot", fake_fetch)
+    monkeypatch.setattr(manager, "_start_tracker", lambda: None)
+    finished = []
+    monkeypatch.setattr(manager, "_start_push", finished.append)
+    stops = [
+        LegStation(index=i, name=name, lat=37.50 + i / 100, lon=127.0)
+        for i, name in enumerate(["A", "D", "G"])
+    ]
+    leg = SubwayLeg(
+        route="수도권9호선", line_key="9호선", section_time=600,
+        start_name="A", end_name="G", stations=stops,
+    )
+    j = await manager.start_journey(Itinerary(
+        total_time=600, transfer_count=0, total_walk_time=0, fare=1400, legs=[leg], summary=["9호선"],
+    ))
+    await manager.board("1")
+
+    seen = []
+    for name in line[:-1]:
+        position["at"] = name
+        await manager._realtime_update(j)
+        assert j.state == JourneyState.ON_TRAIN and not finished, name
+        seen.append((j.last_status.station_index, j.last_status.status))
+    assert seen == [
+        (0, "arrived"), (0, "departed"), (0, "departed"),
+        (1, "arrived"), (1, "departed"), (1, "departed"),
+    ]
+
+    position["at"] = "G"
+    await manager._realtime_update(j)
+    assert finished == [j]

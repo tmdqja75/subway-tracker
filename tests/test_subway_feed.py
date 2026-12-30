@@ -2,6 +2,7 @@ import httpx
 import pytest
 import respx
 
+from app import subway_feed
 from app.subway_feed import SubwayApiError, TrainEntry, _stations_between, _step, fetch_line_snapshot
 
 
@@ -459,3 +460,38 @@ def test_boarding_context_from_snapshot_lists_preceding_stations():
     snapshot = _parse_snapshot(_payload(("P1", [], []), ("P2", [], []), ("A", [], []), ("B", [], [])))
 
     assert boarding_context_from_snapshot(snapshot, _leg("3호선", "A", "B")) == ["P1", "P2"]
+
+
+EXPRESS_LINE = ["A", "b", "c", "D", "e", "f", "G"]  # an express stops at A, D, G
+
+
+def _train_at(name: str, status: str = "도착") -> list[StationSnapshot]:
+    return [
+        StationSnapshot(
+            name=n, up=[],
+            dn=[TrainEntry(status=status, kind="급행", dest="G", no="1")] if n == name else [],
+        )
+        for n in EXPRESS_LINE
+    ]
+
+
+@pytest.mark.parametrize(("at", "index", "status", "station"), [
+    ("A", 0, "arrived", "A"), ("b", 0, "departed", "A"), ("c", 0, "departed", "A"),
+    ("D", 1, "arrived", "D"), ("e", 1, "departed", "D"), ("f", 1, "departed", "D"),
+    ("G", 2, "arrived", "G"),
+])
+async def test_locate_train_matches_express_positions_to_planned_stops(monkeypatch, at, index, status, station):
+    async def fake(*_):
+        return _train_at(at)
+
+    monkeypatch.setattr(subway_feed, "fetch_line_snapshot", fake)
+
+    found = await subway_feed.locate_train("", _leg("9호선", "A", "D", "G"), "1")
+
+    assert (found.leg_index, found.status, found.station_name) == (index, status, station)
+
+
+def test_onboard_candidates_place_an_express_between_planned_stops():
+    (train,) = onboard_candidates_from_snapshot(_train_at("e"), _leg("9호선", "A", "D", "G"), now=1)
+
+    assert (train.station_index, train.status, train.station_name) == (1, "departed", "D")

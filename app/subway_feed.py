@@ -171,6 +171,31 @@ def _leg_direction(line_key: str, indices: list[int | None]) -> int | None:
     return min(distances, default=(None, None))[1]
 
 
+def _leg_offsets(line_key: str, indices: list[int | None], direction: int) -> list[int]:
+    """Physical stations from boarding to each planned stop.
+
+    An express leg lists only its actual stops, so its offsets have gaps. A
+    stop missing from the feed counts as one station past the previous one.
+    """
+    offsets = [0]
+    for idx in indices[1:]:
+        hops = None if idx is None else _stations_between(line_key, indices[0], idx, direction)
+        offsets.append(offsets[-1] + 1 if hops is None else hops)
+    return offsets
+
+
+def _to_leg_position(offsets: list[int], hops: int, status: str) -> tuple[int, str] | None:
+    """Planned stop index and status for a train `hops` stations past boarding.
+
+    Between planned stops (at a station the express skips) the train has
+    departed the last one. None once it is past the leg's final stop.
+    """
+    if hops > offsets[-1]:
+        return None
+    index = max(i for i, offset in enumerate(offsets) if offset <= hops)
+    return index, status if offsets[index] == hops else "departed"
+
+
 def _train_bucket(line_key: str, station: StationSnapshot, direction: int) -> list[TrainEntry]:
     """Return entries moving in a leg's snapshot-index direction.
 
@@ -220,12 +245,18 @@ async def locate_train(base_url: str, leg: SubwayLeg, train_no: str) -> LegTrain
     if direction is None or boarding_idx is None:
         return LegTrainStatus(leg_index=None, status=status, station_name=snapshot[raw_idx].name)
 
-    leg_index = _stations_between(leg.line_key or "", boarding_idx, raw_idx, direction)
-    if leg_index is not None and leg_index >= len(leg.stations):
-        # Resolvable, but past the leg's own final station — treat the same
-        # as unreachable so journey.py never indexes past leg.stations.
-        leg_index = None
-    return LegTrainStatus(leg_index=leg_index, status=status, station_name=snapshot[raw_idx].name)
+    hops = _stations_between(leg.line_key or "", boarding_idx, raw_idx, direction)
+    offsets = _leg_offsets(leg.line_key or "", indices, direction)
+    position = None if hops is None else _to_leg_position(offsets, hops, status)
+    if position is None:
+        # Not reached boarding yet, or already past the leg's final station.
+        return LegTrainStatus(leg_index=None, status=status, station_name=snapshot[raw_idx].name)
+    leg_index, leg_status = position
+    # At a planned stop keep the feed's spelling; at a skipped one name the stop it left.
+    station_name = (
+        snapshot[raw_idx].name if offsets[leg_index] == hops else leg.stations[leg_index].name
+    )
+    return LegTrainStatus(leg_index=leg_index, status=leg_status, station_name=station_name)
 
 
 def boarding_context_from_snapshot(
@@ -330,15 +361,21 @@ def onboard_candidates_from_snapshot(
     if direction is None or boarding_idx is None:
         return []
     last_leg_index = len(leg.stations) - 1
+    offsets = _leg_offsets(line_key, indices, direction)
 
     candidates: list[OnboardTrain] = []
     for raw_idx, station in enumerate(snapshot):
         bucket = _train_bucket(line_key, station, direction)
         for entry in bucket:
-            leg_index = _stations_between(line_key, boarding_idx, raw_idx, direction)
-            if leg_index is None:
+            hops = _stations_between(line_key, boarding_idx, raw_idx, direction)
+            if hops is None:
                 continue
-            status = _STATUS_BY_RAW.get(entry.status, "approaching")
+            position = _to_leg_position(
+                offsets, hops, _STATUS_BY_RAW.get(entry.status, "approaching"),
+            )
+            if position is None:
+                continue
+            leg_index, status = position
             in_bounds = (
                 0 <= leg_index < last_leg_index
                 if status == "departed"
@@ -352,7 +389,7 @@ def onboard_candidates_from_snapshot(
                     line_name=line_key,
                     terminus=entry.dest,
                     direction_label=f"{entry.dest}행",
-                    station_name=station.name,
+                    station_name=station.name if offsets[leg_index] == hops else leg.stations[leg_index].name,
                     station_index=leg_index,
                     status=status,
                     observed_at=int(now),
