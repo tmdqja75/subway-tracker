@@ -1,7 +1,7 @@
 # Map-first redesign of the rider app
 
 **Date:** 2026-12-30
-**Status:** Draft, waiting for approval
+**Status:** Approved by the owner on 2026-12-30, including the express route fix
 **Branch:** `feat/map-redesign`
 
 Points marked **(my call)** were not discussed with the owner. They are proposals, open to change.
@@ -22,12 +22,12 @@ Usage backs this up. Of 413 logged journeys, 214 are the commute between 상계 
 
 ## Non-goals
 
-- Changing how a ridden train is followed, how points are recorded, or how rides are sent to Reitti.
+- Changing how a ridden train is followed, apart from the express route fix below, how points are recorded, or how rides are sent to Reitti.
 - Merging rides into the main timeline automatically. The owner chose to keep the button.
 - An alarm-clock style alert or an in-app sound. The owner chose a normal notification.
 - 3D buildings, a full-length train, or more than one active journey.
 - The debug page and flight logging.
-- Express trains on a route planned for local trains. As today, the app knows the planned stops, not the ones an express skips, so the sign and alarm can count a skipped stop.
+- Knowing which stops an express skips when it is boarded on a route planned for local trains. The feed doesn't say, so the sign can name a stop the train passes. Its position is still correct.
 
 ## What would make this a failure
 
@@ -175,6 +175,8 @@ It opens from the button at the top right of every screen and covers the map wit
 
 **Journey response.** It gains this ride's scheduled time, the line of each part of the trip for the multicolor map, whether the ride ended early, and whether it was merged or dismissed.
 
+**Express route fix.** A route planned as 급행 lists only the stops the train makes, but the feed counts every station on the line. The app uses that count as a position in the shorter list, so it places the train too far ahead and can end the ride early. The position must be matched to the planned stops instead. While the train is at a skipped station, it counts as between the planned stops on either side. This applies to following a ridden train and to the trains offered on the train selection screen.
+
 **Alarm settings.** The stop count and the transfer choice are stored in SQLite, with endpoints to read and change them. A change applies to the ride in progress.
 
 **When the alarm fires:**
@@ -199,7 +201,7 @@ It opens from the button at the top right of every screen and covers the map wit
 
 ## Checking it works
 
-- Server tests cover saved routes and every alarm rule above.
+- Server tests cover saved routes, every alarm rule above, and an express route with skipped stations from start to finish.
 - Frontend tests cover each screen and the main flows, with the map replaced by a stand-in since test browsers may lack 3D graphics. Existing tests for removed text and layout are rewritten.
 - Browser tests keep map data local and never call OpenFreeMap.
 - Before merging, the new version runs on the dev deployment on port 8083, and the owner tries a real ride on their phone. This is the only real check of smoothness and battery use. That port is only reachable from the server itself today, so giving the phone access is a setup step that needs the owner's approval.
