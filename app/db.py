@@ -6,7 +6,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-from .models import Itinerary, SavedRoute, TrackPoint
+from .models import AlarmSettings, Itinerary, SavedRoute, TrackPoint
 from .stations import normalize_name
 
 log = logging.getLogger(__name__)
@@ -223,6 +223,26 @@ class Database:
         except Exception:
             self.conn.rollback()
             raise
+
+    def release_journey_leg_notification(self, journey_id: int, leg_idx: int) -> None:
+        """Forget a leg's alarm so the next train on it can alert again."""
+        for table in ("journey_leg_notification_deliveries", "journey_leg_notifications"):
+            self.conn.execute(
+                f"DELETE FROM {table} WHERE journey_id = ? AND leg_idx = ?", (journey_id, leg_idx)
+            )
+        self.conn.commit()
+
+    def get_alarm_settings(self) -> AlarmSettings:
+        row = self.conn.execute("SELECT value FROM app_meta WHERE key = 'alarm_settings'").fetchone()
+        return AlarmSettings.model_validate_json(row["value"]) if row else AlarmSettings()
+
+    def set_alarm_settings(self, settings: AlarmSettings) -> None:
+        self.conn.execute(
+            "INSERT INTO app_meta (key, value) VALUES ('alarm_settings', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (settings.model_dump_json(),),
+        )
+        self.conn.commit()
 
     def _get_pending_notification_deliveries(
         self, journey_id: int, leg_idx: int

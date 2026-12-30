@@ -9,8 +9,8 @@ import pytest
 from app import journey as journey_mod
 from app.config import Settings
 from app.db import Database
-from app.journey import ActiveJourney, JourneyManager, is_one_stop_remaining
-from app.models import Itinerary, JourneyState, LegStation, OnboardTrain, SubwayLeg, TrackPoint, TrainStatus
+from app.journey import ActiveJourney, JourneyManager, alarm_due
+from app.models import AlarmSettings, Itinerary, JourneyState, LegStation, OnboardTrain, SubwayLeg, TrackPoint, TrainStatus
 from app.reitti import ReittiError
 from app.subway_feed import LegTrainStatus, StationSnapshot, SubwayApiError, TrainEntry
 
@@ -1438,31 +1438,116 @@ async def test_stop_and_send_requires_an_active_ride(manager):
         await manager.stop_and_send()
 
 
-def test_one_stop_remaining_uses_only_authoritative_mode_status_and_indexes():
-    leg = make_itinerary().legs[0]
-    penultimate = len(leg.stations) - 2
-    destination = len(leg.stations) - 1
+def _alarm_leg(count: int) -> SubwayLeg:
+    names = [f"역{i}" for i in range(count)]
+    return SubwayLeg(
+        route="수도권3호선", line_key="3호선", section_time=60 * count, start_name=names[0], end_name=names[-1],
+        stations=[LegStation(index=i, name=name, lat=37.5, lon=127.0) for i, name in enumerate(names)],
+    )
 
-    def status(kind: str, station_index: int | None) -> TrainStatus:
-        return TrainStatus(
-            train_no="3001", station_name="ignored", station_index=station_index,
-            status=kind, lat=0, lon=0, updated_at=1,
-        )
 
-    assert is_one_stop_remaining(leg, status("departed", penultimate))
-    assert is_one_stop_remaining(leg, status("between", destination))
-    assert is_one_stop_remaining(leg, status("estimated", penultimate))
-    assert not is_one_stop_remaining(leg, status("departed", 0))
-    assert not is_one_stop_remaining(leg, status("between", penultimate))
-    assert not is_one_stop_remaining(leg, status("arrived", penultimate))
-    assert not is_one_stop_remaining(leg, status("departed", None))
-    assert not is_one_stop_remaining(leg, None)
+def _alarm_status(kind: str, index: int | None) -> TrainStatus:
+    return TrainStatus(
+        train_no="3001", station_name="ignored", station_index=index, status=kind, lat=0, lon=0, updated_at=1,
+    )
 
-    leg.mode = "BUS"
-    assert not is_one_stop_remaining(leg, status("departed", penultimate))
-    leg.mode = "SUBWAY"
-    leg.stations = leg.stations[:1]
-    assert not is_one_stop_remaining(leg, status("departed", 0))
+
+@pytest.mark.parametrize(("kind", "index", "stops", "due"), [
+    ("departed", 4, 1, True), ("between", 5, 1, True), ("estimated", 4, 1, True),
+    ("arrived", 4, 1, False), ("departed", 3, 1, False), ("between", 4, 1, False),
+    ("departed", 2, 3, True), ("arrived", 2, 3, False), ("departed", 1, 3, False),
+    ("arrived", 3, 3, True), ("approaching", 3, 3, True),  # the feed skipped the departure
+    ("approaching", 5, 1, False), ("arrived", 5, 3, False),  # already there
+    ("before_leg", None, 3, False), ("departed", None, 1, False),
+])
+def test_alarm_due(kind, index, stops, due):
+    assert alarm_due(_alarm_leg(6), _alarm_status(kind, index), stops) is due
+
+
+def test_alarm_on_a_short_ride_waits_for_the_train_to_leave():
+    short_leg = _alarm_leg(2)
+    assert not alarm_due(short_leg, _alarm_status("arrived", 0), 3)
+    assert alarm_due(short_leg, _alarm_status("departed", 0), 3)
+
+
+def test_alarm_needs_a_status_and_a_subway_leg_with_a_destination():
+    leg = _alarm_leg(6)
+    assert not alarm_due(leg, None, 1)
+    assert not alarm_due(leg.model_copy(update={"mode": "BUS"}), _alarm_status("departed", 4), 1)
+    assert not alarm_due(_alarm_leg(1), _alarm_status("departed", 0), 1)
+
+
+@pytest.fixture
+def alarm_manager(manager, monkeypatch):
+    """A manager with one subscribed phone, driven by hand through `ride_to`."""
+    tracked = JourneyManager(manager.db, manager.settings, notification_sender=FakeNotificationSender())
+    tracked.db.upsert_push_subscription("https://push.example/one", "key", "auth")
+    monkeypatch.setattr(tracked, "_start_tracker", lambda: None)
+    monkeypatch.setattr(tracked, "_start_platform_watch", lambda: None)
+
+    async def ride_to(index: int, status: str) -> None:
+        async def located(base_url, leg, train_no):
+            return LegTrainStatus(leg_index=index, status=status, station_name=leg.stations[index].name)
+
+        monkeypatch.setattr(journey_mod, "locate_train", located)
+        await tracked._realtime_update(tracked.active)
+        await asyncio.sleep(0)
+
+    tracked.ride_to = ride_to
+    return tracked
+
+
+def _alarm_ride(*legs: SubwayLeg) -> Itinerary:
+    return Itinerary(
+        total_time=600, transfer_count=len(legs) - 1, total_walk_time=0, fare=1400,
+        legs=list(legs), summary=[],
+    )
+
+
+async def test_alarm_can_skip_transfers(alarm_manager):
+    alarm_manager.db.set_alarm_settings(AlarmSettings(include_transfers=False))
+    j = await alarm_manager.start_journey(_alarm_ride(_alarm_leg(4), _alarm_leg(3)))
+    await alarm_manager.board("3001")
+    await alarm_manager.ride_to(2, "departed")
+    assert alarm_manager.notification_sender.calls == []
+
+    await alarm_manager.alight()
+    await alarm_manager.board("3002")
+    await alarm_manager.ride_to(1, "departed")
+    assert alarm_manager.notification_sender.calls == [(j.id, 1, "역2")]
+
+
+async def test_changing_the_alarm_mid_ride_applies_at_the_next_update(alarm_manager):
+    j = await alarm_manager.start_journey(_alarm_ride(_alarm_leg(6)))
+    await alarm_manager.board("3001")
+    await alarm_manager.ride_to(2, "departed")
+    assert alarm_manager.notification_sender.calls == []
+
+    alarm_manager.db.set_alarm_settings(AlarmSettings(stops_before=3))
+    await alarm_manager.ride_to(2, "departed")
+    assert alarm_manager.notification_sender.calls == [(j.id, 0, "역5")]
+
+    alarm_manager.db.set_alarm_settings(AlarmSettings(stops_before=1))
+    await alarm_manager.ride_to(4, "departed")
+    assert len(alarm_manager.notification_sender.calls) == 1
+
+
+async def test_missing_a_train_lets_the_next_one_alert(alarm_manager):
+    db = alarm_manager.db
+    j = await alarm_manager.start_journey(_alarm_ride(_alarm_leg(3)))
+    await alarm_manager.board("3001")
+    await alarm_manager.ride_to(1, "departed")
+
+    await alarm_manager.missed_train()
+
+    assert j.last_status is None  # the missed train's position must not show for the next one
+    for table in ("journey_leg_notifications", "journey_leg_notification_deliveries"):
+        assert db.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+    await alarm_manager.board("3002")
+    await alarm_manager.ride_to(0, "departed")
+    assert len(alarm_manager.notification_sender.calls) == 1
+    await alarm_manager.ride_to(1, "departed")
+    assert alarm_manager.notification_sender.calls == [(j.id, 0, "역2")] * 2
 
 
 async def test_realtime_claims_before_nonblocking_dispatch_and_deduplicates(manager, monkeypatch):
@@ -1609,7 +1694,7 @@ async def test_restart_resumes_only_existing_pending_claim_and_terminal_state_ca
         train_no="3001", station_name="매봉", station_index=1, status="departed",
         lat=journey.leg.stations[1].lat, lon=journey.leg.stations[1].lon, updated_at=1,
     )
-    tracked._claim_one_stop_notification(journey)
+    tracked._claim_alarm(journey)
     await asyncio.sleep(0)
     await tracked.shutdown()
 
@@ -1627,7 +1712,7 @@ async def test_restart_resumes_only_existing_pending_claim_and_terminal_state_ca
     assert resumed.active is not None
     for terminal_state in (JourneyState.CANCELLED, JourneyState.PUSHING, JourneyState.COMPLETED):
         resumed.active.state = terminal_state
-        resumed._claim_one_stop_notification(resumed.active)
+        resumed._claim_alarm(resumed.active)
     assert resumed.db.conn.execute(
         "SELECT COUNT(*) FROM journey_leg_notifications WHERE journey_id = ?",
         (journey.id,),

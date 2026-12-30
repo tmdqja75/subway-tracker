@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from .models import (
+    AlarmSettings,
     Itinerary,
     OkResponse,
     RouteHistoryItem,
@@ -272,6 +273,17 @@ async def delete_saved_route(request: Request, route_id: int):
     if not request.app.state.manager.db.delete_saved_route(route_id):
         raise HTTPException(404, "saved route not found")
     return OkResponse(ok=True)
+
+
+@router.get("/settings/alarm", response_model=AlarmSettings)
+async def alarm_settings(request: Request):
+    return request.app.state.manager.db.get_alarm_settings()
+
+
+@router.put("/settings/alarm", response_model=AlarmSettings)
+async def save_alarm_settings(request: Request, body: AlarmSettings):
+    request.app.state.manager.db.set_alarm_settings(body)
+    return body
 
 
 @router.get("/notifications/config", response_model=WebPushConfigResponse)

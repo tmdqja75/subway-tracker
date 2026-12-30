@@ -1019,3 +1019,18 @@ def test_flight_routes_call_service_and_map_errors(tmp_path, monkeypatch):
     assert too_soon.status_code == 409
     assert too_soon.json()["detail"] == {"reason": "too_soon", "message": "try again in 30 s"}
     assert client.get("/api/flights/99").status_code == 404
+
+
+def test_alarm_settings_default_save_and_reject_out_of_range(tmp_path):
+    path = tmp_path / "tracker.db"
+    client = TestClient(make_app(Database(path)))
+    assert client.get("/api/settings/alarm").json() == {"stops_before": 1, "include_transfers": True}
+
+    saved = client.put("/api/settings/alarm", json={"stops_before": 3, "include_transfers": False})
+    assert (saved.status_code, saved.json()) == (200, {"stops_before": 3, "include_transfers": False})
+
+    for stops in (0, 4):
+        body = {"stops_before": stops, "include_transfers": True}
+        assert client.put("/api/settings/alarm", json=body).status_code == 422
+    reopened = TestClient(make_app(Database(path)))
+    assert reopened.get("/api/settings/alarm").json() == {"stops_before": 3, "include_transfers": False}

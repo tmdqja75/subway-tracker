@@ -57,7 +57,7 @@ def destination_notification_payload(destination_name: str) -> str:
     return json.dumps(
         {
             "title": "Subway Tracker",
-            "body": f"다음 역은 {destination_name}이에요. 하차를 준비하세요.",
+            "body": f"곧 {destination_name}에서 내려요. 하차를 준비하세요.",
             "url": "/",
         },
         ensure_ascii=False,

@@ -112,6 +112,13 @@ class SavedRoute(BaseModel):
     itinerary: Itinerary
 
 
+class AlarmSettings(BaseModel):
+    """When the get-off alarm fires."""
+
+    stops_before: int = Field(default=1, ge=1, le=3)
+    include_transfers: bool = True
+
+
 class ArrivingTrain(BaseModel):
     train_no: str
     line_name: str

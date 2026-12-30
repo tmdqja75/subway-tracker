@@ -59,22 +59,26 @@ TRANSFER_FAILURE_MESSAGES = {
 }
 
 
-def is_one_stop_remaining(leg: SubwayLeg, status: TrainStatus | None) -> bool:
-    """Return whether an authoritative leg status has entered its final hop.
+def alarm_due(leg: SubwayLeg, status: TrainStatus | None, stops_before: int) -> bool:
+    """Whether the train has left the stop `stops_before` stations short of the end.
 
     Realtime departures index the station just left, local ``between`` states
     index the station being approached, and timer estimates index the active
-    segment start. Station names are display data and never participate here.
+    segment start. ``approaching``/``arrived`` past the trigger stop cover a
+    departure the feed never showed. Station names never participate here.
     """
-    if leg.mode != "SUBWAY" or len(leg.stations) < 2 or status is None:
+    if leg.mode != "SUBWAY" or len(leg.stations) < 2 or status is None or status.station_index is None:
         return False
-    penultimate = len(leg.stations) - 2
     destination = len(leg.stations) - 1
-    return (
-        (status.status == "departed" and status.station_index == penultimate)
-        or (status.status == "between" and status.station_index == destination)
-        or (status.status == "estimated" and status.station_index == penultimate)
-    )
+    trigger = destination - min(stops_before, destination)
+    index = status.station_index
+    if status.status in ("departed", "estimated"):
+        return trigger <= index < destination
+    if status.status == "between":
+        return trigger < index <= destination
+    if status.status in ("approaching", "arrived"):
+        return trigger < index < destination
+    return False
 
 
 def _lerp(a: float, b: float, f: float) -> float:
@@ -481,7 +485,7 @@ class JourneyManager:
             transfer_sent_points=None,
             transfer_total_points=None,
         )
-        self._claim_one_stop_notification(j)
+        self._claim_alarm(j)
         self._start_tracker()
 
     def _log_onboard_inference(
@@ -649,7 +653,9 @@ class JourneyManager:
         j.state = JourneyState.AWAITING_BOARD
         j.train_no = None
         j.tracking_mode = None
+        j.last_status = None
         self.db.update_journey(j.id, state=j.state, train_no=None, tracking_mode=None)
+        self.db.release_journey_leg_notification(j.id, j.leg_idx)
         self._start_platform_watch()
 
     async def stop_and_send(self) -> None:
@@ -792,13 +798,17 @@ class JourneyManager:
         if task and not task.done() and task is not asyncio.current_task():
             task.cancel()
 
-    def _claim_one_stop_notification(self, j: ActiveJourney) -> None:
+    def _claim_alarm(self, j: ActiveJourney) -> None:
         """Atomically claim an eligible leg before scheduling its delivery."""
         if (
             self.notification_sender is None
             or j.state != JourneyState.ON_TRAIN
-            or not is_one_stop_remaining(j.leg, j.last_status)
         ):
+            return
+        alarm = self.db.get_alarm_settings()
+        if not alarm_due(j.leg, j.last_status, alarm.stops_before):
+            return
+        if not (j.is_last_leg or alarm.include_transfers):
             return
         try:
             deliveries = self.db.claim_journey_leg_notification(j.id, j.leg_idx)
@@ -979,7 +989,7 @@ class JourneyManager:
             lon=lon,
             updated_at=int(now),
         )
-        self._claim_one_stop_notification(j)
+        self._claim_alarm(j)
 
     async def _realtime_update(self, j: ActiveJourney) -> bool:
         """Poll the subway feed for the boarded train; write the travelled
@@ -1033,7 +1043,7 @@ class JourneyManager:
             train_no=j.train_no, station_name=result.station_name,
             station_index=idx, status=status, lat=lat, lon=lon, updated_at=int(now),
         )
-        self._claim_one_stop_notification(j)
+        self._claim_alarm(j)
 
         arrived_at_end = idx >= len(j.leg.stations) - 1 and result.status in ("approaching", "arrived")
         if arrived_at_end:
@@ -1197,7 +1207,7 @@ class JourneyManager:
             train_no=j.train_no or "-", station_name=stations[idx].name, station_index=idx,
             status="estimated", lat=lat, lon=lon, updated_at=int(now),
         )
-        self._claim_one_stop_notification(j)
+        self._claim_alarm(j)
 
     def _timer_lerp(self, j: ActiveJourney, progress: float) -> tuple[int, float, float]:
         """Station index and interpolated lat/lon for timer-mode progress (0..1)."""
