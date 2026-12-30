@@ -2,7 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-const ACTION_ERROR = "잠시 후 다시 시도해 주세요.";
+const ACTION_ERROR = "처리하지 못했어요. 잠시 후 다시 시도해 주세요.";
+
+/** Server messages in Korean are written for the rider; the rest are not. */
+export function riderMessage(reason: unknown, fallback = ACTION_ERROR): string {
+  return reason instanceof Error && /[가-힣]/.test(reason.message) ? reason.message : fallback;
+}
 
 /**
  * Runs one server action at a time. After a success it stays locked until
@@ -22,7 +27,11 @@ export function useLockedAction(resetKey: string) {
     return () => controllerRef.current?.abort();
   }, [resetKey]);
 
-  const run = useCallback(async (action: (signal: AbortSignal) => Promise<unknown>, onSuccess: () => void) => {
+  const run = useCallback(async (
+    action: (signal: AbortSignal) => Promise<unknown>,
+    onSuccess: () => void,
+    explain: (reason: unknown) => string = riderMessage,
+  ) => {
     if (blocked.current) {
       return;
     }
@@ -41,7 +50,7 @@ export function useLockedAction(resetKey: string) {
       if (!controller.signal.aborted) {
         blocked.current = false;
         setState("ready");
-        setError(reason instanceof Error && reason.message ? reason.message : ACTION_ERROR);
+        setError(explain(reason));
       }
     }
   }, []);

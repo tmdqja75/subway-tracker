@@ -246,6 +246,28 @@ button.station-sign__center {
   padding: 6px 0;
 }
 
+.pick-stops {
+  display: flex;
+  height: min(58dvh, 460px);
+  padding-bottom: 14px; /* the sign's plate reaches up over the band */
+}
+.pick-stops .line-diagram {
+  flex: 1;
+}
+.pick-stops .line-diagram li {
+  color: var(--soft);
+  font-size: 17px;
+}
+.pick-stops .line-diagram li[data-state="current"] {
+  background: var(--line);
+  color: var(--on-line);
+  font-size: 20px;
+}
+.pick-stops .line-diagram li[data-state="current"]::before {
+  border-color: var(--on-line);
+  box-shadow: none;
+}
+
 .line-bar {
   display: flex;
   height: 12px;
