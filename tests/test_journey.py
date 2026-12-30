@@ -587,10 +587,9 @@ async def test_final_alight_starts_background_push_and_exposes_live_progress(man
 
     monkeypatch.setattr(journey_mod, "push_points", fake_push)
     j = await manager.start_journey(make_itinerary())
+    await manager.board(None)
     manager.db.add_point(j.id, 0, TrackPoint(lat=37.4837, lon=127.0354, ts=1, estimated=False))
     manager.db.add_point(j.id, 0, TrackPoint(lat=37.4909, lon=127.0553, ts=2, estimated=False))
-
-    await manager.board(None)
     await manager.alight()
     await first_point_sent.wait()
 
@@ -843,7 +842,7 @@ async def test_transfer_walk_linestring_logged_before_next_subway_leg(manager, m
     assert (37.4767, 126.9813) in logged
 
 
-async def test_log_transfer_walk_is_idempotent_across_retries(manager):
+async def test_a_retried_boarding_records_the_transfer_walk_once(manager, monkeypatch):
     first = SubwayLeg(
         route="수도권2호선", line_key=None, section_time=120,
         start_name="강남", end_name="사당",
@@ -876,12 +875,17 @@ async def test_log_transfer_walk_is_idempotent_across_retries(manager):
     j = await manager.start_journey(itinerary)
     manager._emit_at(j, first.stations[-1].lat, first.stations[-1].lon, 1_000_000, estimated=False)
 
-    # simulate a crashed/retried board() call re-running the same walk log
-    manager._log_transfer_walk(j, 0, 1_000_100)
-    manager._log_transfer_walk(j, 0, 1_000_200)
+    # a crash between the point writes and the state commit runs board() again
+    j.leg_idx = 1
+    monkeypatch.setattr(manager, "_start_tracker", lambda: None)
+    clock = _clock(monkeypatch, 1_000_100.0)
+    await manager.board(None)
+    j.state = JourneyState.AWAITING_BOARD
+    clock.now = 1_000_200.0
+    await manager.board(None)
 
-    points = manager.db.get_points(j.id, leg_idx=0)
-    assert len(points) == len(first.transfer_walk_shape)
+    points = manager.db.get_points(j.id)
+    assert [[p.lat, p.lon] for p in points] == first.transfer_walk_shape
 
 
 async def test_missed_train_returns_to_picker(manager, monkeypatch):
@@ -1055,7 +1059,7 @@ async def test_onboard_departure_backfills_estimated_history_and_station_dwell(m
         for point in points
     )
     assert journey.logged_idx == 1
-    assert journey.last_arrival_time == 999_970
+    assert journey.last_arrival_time == 1_000_000
     assert journey.anchor_idx == 1
     assert journey.anchor_phase == "segment"
     assert manager.snapshot()["history_estimated"] is True
@@ -1830,8 +1834,9 @@ async def test_onboard_transfer_walk_ends_at_inferred_origin_arrival(manager, mo
         _onboard("충무로", 1, "arrived", 1200, train_no="4001", line="4호선", terminus="서울역"),
     )
 
-    # The walk (leg 0) ends at the inferred origin arrival; leg-0 ride points are all at 900.
-    assert max(point.ts for point in manager.db.get_points(journey.id, leg_idx=0)) == 1005
+    # The walk ends where the next ride begins, at the inferred origin arrival.
+    walk = [p.ts for p in manager.db.get_points(journey.id) if (p.lat, p.lon) in {(37.4767, 126.9813), (37.4768, 126.9817)}]
+    assert 900 < walk[0] < walk[1] == 1005
     assert manager.db.get_journey(journey.id)["leg_started_at"] == 1005
 
 
@@ -2091,7 +2096,8 @@ async def test_onboard_start_never_overlaps_the_previous_leg(manager, monkeypatc
     assert first[-1].ts < second[0].ts
     assert second[-1] == TrackPoint(lat=37.5614, lon=126.9940, ts=1_000_605, estimated=False)
     # nothing of either track or the walk between them is lost
-    assert [[p.lat, p.lon] for p in first] == [*track, *itinerary.legs[0].transfer_walk_shape[1:]]
+    line = [[p.lat, p.lon] for p in (*first, *second)]
+    assert line[:6] == [*track, *itinerary.legs[0].transfer_walk_shape[1:]]
     assert [37.5200, 126.9880] in [[p.lat, p.lon] for p in second]
 
 
@@ -2110,3 +2116,178 @@ async def test_searched_routes_also_provide_saved_tracks(manager):
     manager.db.cache_route_options("양재", "3호선", "도곡", "3호선", [itinerary])
     await manager.start_journey(make_itinerary())  # a new ride looks again
     assert manager.track_between("3호선", "양재", "매봉") == CORNERED_HOP
+
+
+# -- one ride, one line: nothing recorded may double back -------------------
+
+def _off_track_itinerary() -> Itinerary:
+    """A leg, a walk and a second leg whose stations sit a few metres off Tmap's track, as real ones do."""
+    def leg(names, lat, lon, line, walk) -> SubwayLeg:
+        shape = [[lat + 0.002 * k, lon + (0.001 if k % 4 == 1 else 0.0)] for k in range(4 * (len(names) - 1) + 1)]
+        return SubwayLeg(
+            route=line, line_key=line, section_time=120 * (len(names) - 1),
+            start_name=names[0], end_name=names[-1], shape=shape,
+            stations=[
+                LegStation(index=i, name=name, lat=shape[4 * i][0] + 0.00004, lon=shape[4 * i][1] + 0.00004)
+                for i, name in enumerate(names)
+            ],
+            transfer_walk_shape=walk, transfer_walk_time=60 if walk else 0,
+        )
+    walk = [[37.532, 127.0], [37.532, 127.001], [37.533, 127.001]]
+    return Itinerary(
+        total_time=1000, transfer_count=1, total_walk_time=60, fare=1400, summary=[],
+        legs=[leg("가나다라마", 37.5, 127.0, "3호선", walk), leg("바사아자차", 37.533, 127.001, "4호선", [])],
+    )
+
+
+def _length_m(points) -> float:
+    return sum(journey_mod._haversine_m(a[0], a[1], b[0], b[1]) for a, b in zip(points, points[1:]))
+
+
+def _assert_one_way(manager, j) -> None:
+    """The line drawn in time order is no longer than the track up to where it ends."""
+    points = [(p.lat, p.lon) for p in manager.db.get_points(j.id)]
+    track = [tuple(p) for leg in j.itinerary.legs for p in (*leg.shape, *leg.transfer_walk_shape)]
+    end = min(range(len(track)), key=lambda k: journey_mod._haversine_m(*track[k], *points[-1]))
+    assert _length_m(points) < _length_m(track[: end + 2]) + 100
+
+
+def _onboard_leg_two(idx: int, observed_at: float, status: str = "departed") -> OnboardTrain:
+    return OnboardTrain(
+        train_no="4001", line_name="4호선", terminus="차", direction_label="", station_name="바사아자차"[idx],
+        station_index=idx, status=status, observed_at=int(observed_at), matches_direction=True, is_express=False,
+    )
+
+
+@pytest.fixture
+def quiet(manager, monkeypatch):
+    monkeypatch.setattr(manager, "_start_tracker", lambda: None)
+    monkeypatch.setattr(manager, "_start_push", lambda *args, **kwargs: None)
+    return manager, _clock(monkeypatch, 1_000_000.0)
+
+
+async def _ride_first_leg(manager, clock):
+    j = await manager.start_journey(_off_track_itinerary())
+    await manager.board("3001")
+    for stop in range(1, 5):
+        clock.now += 120
+        manager._log_segment(j, stop, clock.now)
+    await manager.alight()
+    return j
+
+
+async def test_restart_mid_ride_continues_from_the_last_logged_stop(quiet):
+    manager, clock = quiet
+    j = await manager.start_journey(_off_track_itinerary())
+    await manager.board("3001")
+    for stop in (1, 2):
+        clock.now += 120
+        manager._log_segment(j, stop, clock.now)
+    before = manager.db.get_points(j.id)
+
+    manager.resume_from_db()
+    resumed = manager.active
+    assert resumed is not j
+    assert (resumed.logged_idx, resumed.anchor_idx, resumed.last_arrival_time) == (2, 2, clock.now)
+    clock.now += 60
+    await manager.stop_and_send()
+    assert manager.db.get_points(j.id)[: len(before)] == before
+    _assert_one_way(manager, resumed)
+
+
+@pytest.mark.parametrize("ridden", [0, 2])
+async def test_changing_to_another_train_forgets_the_wrong_one(quiet, ridden):
+    manager, clock = quiet
+    j = await _ride_first_leg(manager, clock)
+    clock.now += 90
+    await manager.board("4000")
+    for stop in range(1, ridden + 1):
+        clock.now += 60
+        manager._log_segment(j, stop, clock.now)
+    clock.now += 30
+    await manager.missed_train()
+    await manager.begin_realtime_tracking_from_onboard(_onboard_leg_two(1, clock.now))
+    _assert_one_way(manager, j)
+    clock.now += 20
+    await manager.missed_train()
+    clock.now += 200
+    await manager.board("4002")
+    _assert_one_way(manager, j)
+
+
+async def test_an_observation_older_than_the_last_logged_stop_still_makes_one_line(quiet):
+    manager, clock = quiet
+    j = await manager.start_journey(_off_track_itinerary())
+    await manager.board("3001")
+    for stop in (1, 2, 3):
+        clock.now += 120
+        manager._log_segment(j, stop, clock.now)
+    clock.now += 2
+    await manager.alight()
+    clock.now += 2
+    await manager.begin_realtime_tracking_from_onboard(_onboard_leg_two(3, clock.now - 15))
+    _assert_one_way(manager, j)
+    first, second = (manager.db.get_points(j.id, leg_idx=leg) for leg in (0, 1))
+    assert first[-1].ts <= second[0].ts
+
+
+async def test_a_first_ride_entered_after_the_fact_is_placed_before_the_second(quiet):
+    """The app is opened only on the second train: board, alight and pick are seconds apart."""
+    manager, clock = quiet
+    j = await manager.start_journey(_off_track_itinerary())
+    await manager.board("3001")
+    clock.now += 2
+    await manager.alight()
+    clock.now += 2
+    await manager.begin_realtime_tracking_from_onboard(_onboard_leg_two(3, clock.now - 5))
+    _assert_one_way(manager, j)
+    first = manager.db.get_points(j.id, leg_idx=0)
+    assert set(map(tuple, j.itinerary.legs[0].shape)) <= {(p.lat, p.lon) for p in first}
+    assert first[-1].ts - first[0].ts > 400  # at its scheduled length, not in two seconds
+
+
+async def test_a_departed_observation_is_not_followed_by_a_step_back(quiet):
+    manager, clock = quiet
+    j = await _ride_first_leg(manager, clock)
+    clock.now += 600
+    await manager.begin_realtime_tracking_from_onboard(_onboard_leg_two(1, clock.now))
+    clock.now += 60
+    manager._log_segment(j, 2, clock.now)
+    points = manager.db.get_points(j.id, leg_idx=1)
+    assert all(b.lat > a.lat - 0.0001 for a, b in zip(points, points[1:]))  # stations sit 4 m off the track
+    _assert_one_way(manager, j)
+
+
+async def test_timetable_fallback_after_a_late_press_keeps_the_real_start(quiet):
+    manager, clock = quiet
+    j = await _ride_first_leg(manager, clock)
+    clock.now += 5
+    await manager.begin_realtime_tracking_from_onboard(_onboard_leg_two(3, clock.now))
+    _assert_one_way(manager, j)
+    j.tracking_mode = "timer"
+    await manager._timer_update(j)
+    assert j.last_status.station_index == 3
+
+
+async def test_rebuilding_a_leg_after_a_late_press_stays_after_the_previous_one(quiet):
+    manager, clock = quiet
+    j = await _ride_first_leg(manager, clock)
+    clock.now += 5
+    await manager.begin_realtime_tracking_from_onboard(_onboard_leg_two(1, clock.now))
+    clock.now += 100  # got off at the end while the tracked train was still at stop 1
+    j.last_arrival_time = clock.now - 10
+    assert manager._rebuild_if_train_fell_behind(j, clock.now)
+    _assert_one_way(manager, j)
+
+
+async def test_stopping_on_the_timetable_never_goes_behind_the_last_logged_stop(quiet):
+    manager, clock = quiet
+    j = await manager.start_journey(_off_track_itinerary())
+    await manager.board("3001")
+    for stop in (1, 2, 3):
+        clock.now += 90
+        manager._log_segment(j, stop, clock.now)
+    j.tracking_mode = "timer"
+    clock.now += 20  # 290 s of 480: the timetable says stop 2.4
+    await manager.stop_and_send()
+    _assert_one_way(manager, j)

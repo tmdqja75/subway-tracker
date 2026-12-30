@@ -75,7 +75,6 @@ export function useCurrentJourney(): CurrentJourneyState {
     const requestSequence = ++requestSequenceRef.current;
     requestControllerRef.current = controller;
     setLoading(true);
-    setError(null);
 
     const isCurrentRequest = () =>
       mountedRef.current &&

@@ -214,12 +214,19 @@ describe("useCurrentJourney", () => {
     expect(getCurrentJourney).toHaveBeenCalledTimes(2);
     expect(result.current.snapshot).toEqual(snapshotFor("on_train"));
     expect(result.current.loading).toBe(false);
-    expect(result.current.error).toBe("여정 정보를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.");
+    const message = "여정 정보를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.";
+    expect(result.current.error).toBe(message);
 
+    // stays up while the next try is on its way, so it does not blink
+    const retry = deferred<CurrentJourneyResponse>();
+    vi.mocked(getCurrentJourney).mockReset().mockReturnValueOnce(retry.promise);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5_000);
     });
-    expect(getCurrentJourney).toHaveBeenCalledTimes(3);
+    expect(getCurrentJourney).toHaveBeenCalledTimes(1);
+    expect(result.current.error).toBe(message);
+    retry.resolve(idleJourneySnapshot);
+    await flushPromises();
     expect(result.current).toMatchObject({
       snapshot: idleJourneySnapshot,
       loading: false,

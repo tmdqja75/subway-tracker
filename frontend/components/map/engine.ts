@@ -42,6 +42,7 @@ const CITY: Coordinate = [37.5665, 126.978];
 const FOLLOW_ZOOM = 15.75;
 const MAX_FIT_ZOOM = 14;
 const GLIDE_MS = 4_500; // just under one position update
+const STALE_MS = 20_000; // two missed updates: the phone was locked or offline
 const CAMERA_MS = 900;
 const CAR_PIXELS = 38;
 const TAP_RADIUS = 24;
@@ -102,6 +103,7 @@ function buildEngine(container: HTMLElement, options: MapEngineOptions): MapEngi
   let styled = false;
   let following = true; // false once the rider moves the map
   let placed = false; // the first view appears without a flight
+  let updatedAt = 0; // wall clock: performance.now() may stand still while a phone sleeps
   let renderer: WebGLRenderer | null = null;
 
   const map = new maplibregl.Map({
@@ -125,7 +127,7 @@ function buildEngine(container: HTMLElement, options: MapEngineOptions): MapEngi
   sun.position.set(-200, -150, 400);
   world.add(new HemisphereLight("#FFFFFF", "#9FB0BF", 2.2), sun);
 
-  function syncCars(trains: SceneTrain[]) {
+  function syncCars(trains: SceneTrain[], jump: boolean) {
     const now = performance.now();
     for (const [id, car] of cars) {
       const train = trains.find((item) => item.id === id);
@@ -143,9 +145,9 @@ function buildEngine(container: HTMLElement, options: MapEngineOptions): MapEngi
         world.add(model);
         cars.set(id, { color, model, from: to, to, startedAt: now - GLIDE_MS });
       } else if (car.to.heading !== heading || car.to.position.join() !== position.join()) {
-        car.from = options.reducedMotion ? to : poseAt(car, now);
+        car.from = jump ? to : poseAt(car, now);
         car.to = to;
-        car.startedAt = options.reducedMotion ? now - GLIDE_MS : now;
+        car.startedAt = jump ? now - GLIDE_MS : now;
       }
     }
   }
@@ -459,11 +461,16 @@ function buildEngine(container: HTMLElement, options: MapEngineOptions): MapEngi
   return {
     setScene(next) {
       const previous = scene;
+      const stale = Date.now() - updatedAt > STALE_MS;
+      updatedAt = Date.now();
       if (JSON.stringify(previous) === JSON.stringify(next)) {
         return;
       }
       scene = next;
-      syncCars(next.trains);
+      if (stale) {
+        placed = false;
+      }
+      syncCars(next.trains, stale || options.reducedMotion);
       syncLabels(next);
       if (JSON.stringify([previous?.lines, previous?.stops]) !== JSON.stringify([next.lines, next.stops])) {
         drawGround();

@@ -41,6 +41,8 @@ MAX_SEGMENT_FRACTION = 0.92  # never claim arrival from interpolation alone
 # Leaving the leg with >= 2 unlogged stations in under this share of their
 # scheduled time means the tracked train was not the rider's (e.g. a later one).
 BEHIND_SCHEDULE_FRACTION = 0.5
+# Rebuilding two rides into less than this share of their time would lose bends.
+MIN_HISTORY_SHARE = 0.4
 DEFAULT_SEGMENT_SECONDS = 120
 KST = ZoneInfo("Asia/Seoul")
 # While a covered leg awaits boarding, the line is polled on the server so a
@@ -312,30 +314,33 @@ class JourneyManager:
         if not points:
             return
 
-        station_matches: list[tuple[int, TrackPoint]] = []
-        for point in points:
-            for station_idx, station in enumerate(j.leg.stations):
-                if abs(point.lat - station.lat) < 1e-7 and abs(point.lon - station.lon) < 1e-7:
-                    station_matches.append((station_idx, point))
-                    break
+        # An arrival is logged at the station's place on the track, a boarding or
+        # observation at the station itself; the two are often metres apart.
+        places = [
+            [(station.lat, station.lon), *([tuple(j.leg.shape[j.shape_idx[i]])] if j.shape_idx else [])]
+            for i, station in enumerate(j.leg.stations)
+        ]
+
+        def station_at(point: TrackPoint) -> int | None:
+            return next(
+                (
+                    i for i, spots in enumerate(places)
+                    if any(abs(point.lat - lat) < 1e-7 and abs(point.lon - lon) < 1e-7 for lat, lon in spots)
+                ),
+                None,
+            )
+
+        station_matches = [(i, point) for point in points if (i := station_at(point)) is not None]
         if station_matches:
             j.logged_idx = max(station_idx for station_idx, _ in station_matches)
             at_logged = [point for station_idx, point in station_matches if station_idx == j.logged_idx]
-            estimated_arrivals = [point.ts for point in at_logged if point.estimated]
-            j.last_arrival_time = max(estimated_arrivals or [point.ts for point in at_logged])
+            j.last_arrival_time = max(point.ts for point in at_logged)
 
         live_points = [point for point in points if not point.estimated]
         if not live_points:
             return
         live = max(live_points, key=lambda point: point.ts)
-        live_station_idx = next(
-            (
-                station_idx
-                for station_idx, station in enumerate(j.leg.stations)
-                if abs(live.lat - station.lat) < 1e-7 and abs(live.lon - station.lon) < 1e-7
-            ),
-            None,
-        )
+        live_station_idx = station_at(live)
         if live_station_idx is not None:
             j.anchor_idx = live_station_idx
             # A preceding estimated point at this station is the reconstructed
@@ -405,6 +410,7 @@ class JourneyManager:
         self._stop_platform_watch()
         j.platform_snapshots.clear()
         now = time.time()
+        self._forget_earlier_boarding(j)
         if j.leg_idx > 0:
             self._log_transfer_walk(j, j.leg_idx - 1, now)
         j.train_no = train_no
@@ -489,6 +495,8 @@ class JourneyManager:
             arrivals = merged[0::2] + ([current_arrival] if idx else [])
             departures = merged[1::2]
 
+        real_origin_arrival = origin_arrival
+        self._forget_earlier_boarding(j)
         if j.leg_idx > 0:
             share = self._make_room_after_previous_leg(j, origin_arrival, observed_at)
             budget, dwell, run = budget * share, dwell * share, run * share
@@ -510,7 +518,7 @@ class JourneyManager:
             # retained as an estimated pause before the live departure anchor.
             self._write_history(j, arrivals, departures)
             j.logged_idx = idx
-            j.last_arrival_time = observed_at - dwell
+            j.last_arrival_time = observed_at  # the next hop starts after this point, not before it
             j.anchor_idx, j.anchor_phase, j.anchor_time = idx, "segment", observed_at
             lat, lon = j.leg.stations[idx].lat, j.leg.stations[idx].lon
         elif candidate.status in ("arrived", "approaching"):
@@ -537,7 +545,7 @@ class JourneyManager:
             )
             lat, lon = self._segment_geometry(j, previous_idx, fraction=0.5)[-1]
 
-        j.leg_started_at = int(origin_arrival)
+        j.leg_started_at = int(real_origin_arrival)  # the timetable counts from the train's own start
         j.lost_polls = 0
         j.missing_since = None
         j.next_seoul_poll_at = 0.0
@@ -745,6 +753,8 @@ class JourneyManager:
         else:
             idx, fraction = self._hop_position(j, now)
             left_at = j.anchor_time if fraction else now
+        if idx < j.logged_idx:  # a timetable that lags what the live feed already showed
+            idx, fraction = j.logged_idx, 0.0
         self._log_segment(j, idx, left_at)
         if idx < len(j.leg.stations) - 1:
             path = self._segment_geometry(j, idx, fraction=fraction)
@@ -1194,6 +1204,9 @@ class JourneyManager:
             j.id, j.leg_idx, j.train_no, remaining, span, started_at,
         )
         self.db.delete_points(j.id, j.leg_idx)
+        if j.leg_idx > 0:  # the train may have started before the previous ride ended
+            ridden = self.db.get_points(j.id, leg_idx=j.leg_idx - 1)
+            started_at = max(started_at, float(ridden[-1].ts + 1)) if ridden else started_at
         budget = max(now - started_at, 1.0) / last
         dwell = min(30, budget * 0.25)
         self._reconstruct_history(j, started_at, last, budget, dwell, budget - dwell)
@@ -1204,23 +1217,43 @@ class JourneyManager:
         j.last_arrival_time = now
         return True
 
+    def _move_previous_leg_earlier(self, j: ActiveJourney, end: float) -> bool:
+        """Rewrite the previous leg at its scheduled length, ending at `end`.
+
+        For a ride entered after the fact: the app was opened only on the next
+        train, so boarding and alighting were pressed seconds apart.
+        """
+        previous = j.itinerary.legs[j.leg_idx - 1]
+        start = end - previous.section_time
+        if j.leg_idx > 1:
+            earlier = self.db.get_points(j.id, leg_idx=j.leg_idx - 2)
+            start = max(start, earlier[-1].ts + 1) if earlier else start
+        if end - start < previous.section_time * MIN_HISTORY_SHARE:
+            return False
+        self.db.delete_points(j.id, j.leg_idx - 1)
+        timed = _timed_path(previous.shape or [[s.lat, s.lon] for s in previous.stations], start, end)
+        for i, (lat, lon, ts) in enumerate(timed):
+            self._emit_at(j, lat, lon, ts, estimated=i < len(timed) - 1, leg_idx=j.leg_idx - 1)
+        return True
+
+    def _forget_earlier_boarding(self, j: ActiveJourney) -> None:
+        """Drop what an earlier boarding of this leg recorded, and the walk to it.
+
+        The rider changed trains (missed_train), or a restart fell between the
+        point writes and the state commit. Either way that ride is not theirs.
+        """
+        self.db.delete_points(j.id, j.leg_idx)
+        if j.leg_idx > 0:
+            real = [p.ts for p in self.db.get_points(j.id, leg_idx=j.leg_idx - 1) if not p.estimated]
+            if real:  # the walk is estimated and follows the last real point, the alight
+                self.db.delete_points(j.id, j.leg_idx - 1, after=real[-1])
+
     def _log_transfer_walk(self, j: ActiveJourney, prev_leg_idx: int, now: float) -> None:
         """Write the Tmap WALK linestring between two subway legs."""
         prev_leg = j.itinerary.legs[prev_leg_idx]
         pts = prev_leg.transfer_walk_shape
         if not pts:
             return
-        # board()/begin_realtime_tracking_from_onboard() can be retried (e.g. a
-        # restart between the point writes and the state commit); guard against
-        # writing the same walk twice by checking for its known endpoint
-        # (the next leg's boarding station, never part of prev_leg's own ride).
-        end_lat, end_lon = pts[-1]
-        if any(
-            abs(p.lat - end_lat) < 1e-7 and abs(p.lon - end_lon) < 1e-7
-            for p in self.db.get_points(j.id, leg_idx=prev_leg_idx)
-        ):
-            return
-
         if j.transfer_started_at is None or j.transfer_started_at > now:
             start_t = now - max(float(prev_leg.transfer_walk_time), 1.0)
             # never back into the ride before it
@@ -1247,25 +1280,30 @@ class JourneyManager:
         history reaches back past that press and the two rides would take turns
         second by second. The last real stop of the previous leg is known, and
         so is this observation: the rest of that ride, the walk and this history
-        share the time between them. Returns the share of its own length this
+        share the time between them. An earlier stop is used when the last one
+        leaves too little time. Returns the share of its own length this
         history may keep.
         """
         ridden = self.db.get_points(j.id, leg_idx=j.leg_idx - 1)
         if not ridden or ridden[-1].ts < origin_arrival:
             return 1.0
         ended = ridden[-1].ts
-        known = max((p.ts for p in ridden if not p.estimated and p.ts < ended), default=ridden[0].ts)
-        if known >= observed_at:
-            return 1.0  # contradicts the observation: nothing sensible to share
-        previous = j.itinerary.legs[j.leg_idx - 1]
-        share = (observed_at - known) / (
-            ended - known + previous.transfer_walk_time + observed_at - origin_arrival
-        )
+        walk = j.itinerary.legs[j.leg_idx - 1].transfer_walk_time
+        stops = [p.ts for p in ridden if not p.estimated and p.ts < ended]
+        for known in (*reversed(stops), ridden[0].ts):
+            share = (observed_at - known) / (ended - known + walk + observed_at - origin_arrival)
+            if share >= MIN_HISTORY_SHARE:
+                break
+        if share < MIN_HISTORY_SHARE and self._move_previous_leg_earlier(j, origin_arrival - walk):
+            return 1.0
+        if share <= 0:
+            return 1.0  # seen before the previous ride began: nothing to share
         tail = [p for p in ridden if p.ts >= known]
         self.db.delete_points(j.id, j.leg_idx - 1, after=known)
         path = [[p.lat, p.lon] for p in tail]
-        for lat, lon, ts in _timed_path(path, known, known + (ended - known) * share)[1:]:
-            self._emit_at(j, lat, lon, ts, estimated=True, leg_idx=j.leg_idx - 1)
+        timed = _timed_path(path, known, known + (ended - known) * share)
+        for i, (lat, lon, ts) in enumerate(timed[1:], 1):
+            self._emit_at(j, lat, lon, ts, estimated=i < len(timed) - 1, leg_idx=j.leg_idx - 1)
         return share
 
     def _hop_position(self, j: ActiveJourney, now: float) -> tuple[int, float]:

@@ -181,6 +181,25 @@ describe("createMapEngine", () => {
     vi.useRealTimers();
   });
 
+  it("jumps to where the train is now after a long pause", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { engine, map } = start();
+    map.fire("style.load");
+    engine.setScene(followScene(127.01));
+    vi.advanceTimersByTime(10_000);
+    engine.setScene(followScene(127.02));
+    expect(map.easeTo).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(600_000); // phone locked
+    engine.setScene(followScene(127.2));
+    expect(map.easeTo).toHaveBeenCalledTimes(1);
+    expect(map.jumpTo).toHaveBeenLastCalledWith(expect.objectContaining({ center: [127.2, 37.5] }));
+    map.triggerRepaint.mockClear();
+    map.render();
+    expect(map.triggerRepaint).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
   it("moves a fitted camera only for a new key", () => {
     const { engine, map } = start();
     map.fire("style.load");

@@ -588,7 +588,7 @@ class Database:
             "INSERT INTO points (journey_id, leg_idx, lat, lon, ts, estimated) "
             "VALUES (?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(journey_id, ts) DO UPDATE SET "
-            "lat = excluded.lat, lon = excluded.lon, estimated = excluded.estimated",
+            "leg_idx = excluded.leg_idx, lat = excluded.lat, lon = excluded.lon, estimated = excluded.estimated",
             (journey_id, leg_idx, p.lat, p.lon, p.ts, int(p.estimated)),
         )
         self.conn.commit()

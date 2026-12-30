@@ -215,11 +215,16 @@ Two tracking modes per leg, chosen in `board()`:
 Points are written incrementally as the train passes each station
 (`_log_segment`), not just at leg end — timestamps are spread across a
 segment proportional to distance along the Tmap `shape` linestring, so a restart mid-leg doesn't lose already-logged
-path. `db.add_point` dedups by `(journey_id, ts)`, so re-emitting is safe.
+path. `db.add_point` keeps one point per `(journey_id, ts)`, latest wins; writing
+a stretch again at other times makes the line double back.
 Always write paths through `_timed_path`: it gives each vertex its own second
 and, when seconds run out, drops the vertices that bend the line least.
 `_make_room_after_previous_leg` keeps a retroactive boarding from starting
-before the previous leg ended, which would interleave the two rides.
+before the previous leg ended, and `_forget_earlier_boarding` drops an abandoned
+boarding of the same leg; either would interleave two rides. Stations often sit
+a few metres off the shape, so compare points with both places
+(`_restore_leg_progress`). `_assert_one_way` in `tests/test_journey.py` checks
+that a recorded ride never doubles back; use it for any change here.
 
 Express legs list only their actual stops. `subway_feed._leg_offsets` counts the
 physical stations between them and `_to_leg_position` maps a train's hops onto
@@ -236,6 +241,9 @@ snapshot.
 posts it straight to `POST /api/journeys` without a Tmap call. Endpoints:
 `GET/POST /api/saved-routes`, `PUT /api/saved-routes/order`, `PATCH` (rename)
 and `DELETE /api/saved-routes/{id}`.
+
+New `Itinerary`/`SubwayLeg` fields need defaults: unlike the search cache, saved
+routes cannot be thrown away.
 
 `GET /api/routes/history` returns `most_used` and `recent` arrays of resolved
 `Station` pairs, at most five each; the rider UI uses only `recent`. The route

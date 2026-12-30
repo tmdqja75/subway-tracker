@@ -744,7 +744,7 @@ button.setting > :first-child {
   display: grid;
   place-items: center;
   min-width: 48px;
-  height: 40px;
+  height: 44px;
   padding: 0 12px;
   border-radius: 9px;
   color: var(--soft);

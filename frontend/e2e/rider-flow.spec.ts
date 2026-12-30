@@ -33,7 +33,7 @@ const calls = () => api.sent.map(({ call }) => call);
 async function expectTidy(page: Page) {
   const { overflow, small } = await page.evaluate(() => ({
     overflow: document.documentElement.scrollWidth - window.innerWidth,
-    small: [...document.querySelectorAll<HTMLElement>("main button")]
+    small: [...document.querySelectorAll<HTMLElement>("main button, main .segments label")]
       .filter((element) => element.checkVisibility())
       .map((element) => ({ name: element.ariaLabel ?? element.innerText, box: element.getBoundingClientRect() }))
       .filter(({ box }) => Math.min(box.width, box.height) < 43.99)
