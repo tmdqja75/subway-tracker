@@ -22,11 +22,12 @@ Usage backs this up. Of 413 logged journeys, 214 are the commute between 상계 
 
 ## Non-goals
 
-- Changing how trains are followed, how points are recorded, or how rides are sent to Reitti.
+- Changing how a ridden train is followed, how points are recorded, or how rides are sent to Reitti.
 - Merging rides into the main timeline automatically. The owner chose to keep the button.
 - An alarm-clock style alert or an in-app sound. The owner chose a normal notification.
 - 3D buildings, a full-length train, or more than one active journey.
 - The debug page and flight logging.
+- Express trains on a route planned for local trains. As today, the app knows the planned stops, not the ones an express skips, so the sign and alarm can count a skipped stop.
 
 ## What would make this a failure
 
@@ -67,7 +68,7 @@ The idea is a Seoul platform sign. A band in the line's color runs across the pa
 
 ## Screens
 
-The current journey from the server decides which screen shows, as it does today.
+The current journey from the server decides which screen shows. 완료 and 나중에 return to home, and the server remembers 완료 so a reload doesn't bring the finished screen back **(my call)**. Today only the open page remembers it.
 
 ### Home: no active journey ([mockup](2026-12-30-map-redesign/home.jpg))
 
@@ -85,16 +86,31 @@ The current journey from the server decides which screen shows, as it does today
 - Each result shows total time, number of transfers, and the line-color bar. Fare and walking time go **(my call)**.
 - Tapping a result starts the journey. A separate save button on the result asks for a name and saves it.
 
-### Choose your train ([mockup](2026-12-30-map-redesign/pick-train.jpg))
+### Choose your train ([map](2026-12-30-map-redesign/trains-map.jpg), [diagram](2026-12-30-map-redesign/trains-line.jpg))
 
-- The sign shows the boarding station at its centre. The map moves there.
-- The panel lists trains in the rider's direction: at the platform first, then approaching trains with the closest first, then trains that already left.
-- Each row shows the destination, plus 도착, N정거장 전, or 방금 떠남. A train further along the route shows the station it is near **(my call)**.
-- Express trains are marked 급행. The train number appears only when two rows would otherwise look the same.
-- The feed has no arrival times, so the list never shows minutes.
-- The list refreshes by itself every 15 seconds, as now. The countdown ring and refresh button go **(my call)**.
-- On a line without live data, the list becomes a single 탑승 button.
-- 여정 취소 sits under the list and asks for confirmation.
+**Map**
+
+- Every train you could take is a 3D car at its current position: trains on their way to the boarding station, and trains already between it and the stop where you get off. The second group is for when you boarded before opening the app.
+- Today's limit of three approaching trains goes.
+- Each car carries a label with its destination. Labels must not cover each other, unlike in the mockup. When there isn't room, the selected train's label wins.
+- The map opens showing the boarding station and the trains near it. Zooming out shows the rest **(my call)**.
+- The app has exact track only from the boarding station onward. Before it, the line is drawn straight from stop to stop, so the server must send those stops' coordinates.
+
+**Panel**
+
+- The sign shows the boarding station at its centre.
+- Below it is the selected train: its destination and where it is, as 도착, 곧 도착, N정거장 전, or the stop it last reached.
+- The nearest train that hasn't left yet is selected at first. If there is none, the nearest one ahead is. Tapping another car selects it. A selection survives refreshes; if that train disappears, the nearest one is selected again and its name changes on screen **(my call)**.
+- 이 열차 타기 boards the selected train. It is the only main button, so a mistaken tap on a small car never starts a ride.
+- Tapping the station name opens the line diagram, and tapping it again hides it. It shows every train between its stops and scrolls when the line is long. Tapping a train there selects it and closes the diagram **(my call)**. The diagram is also how keyboard and screen reader users choose a train.
+
+**Rules**
+
+- Express trains are marked 급행. The train number appears only when two trains would otherwise look the same.
+- The feed has no arrival times, so the screen never shows minutes.
+- Positions refresh by themselves every 15 seconds, as now. The countdown ring and refresh button go **(my call)**.
+- On a line without live data, the panel shows a single 탑승 button and no trains. The same button appears on a live line when the feed fails or lists no trains, so an outage never blocks recording a ride **(my call)**. That ride is followed by schedule.
+- The "…" menu holds 여정 취소, which asks for confirmation.
 - After a transfer, the same screen appears for the next line.
 
 ### Ride ([closed](2026-12-30-map-redesign/ride-closed.jpg), [open](2026-12-30-map-redesign/ride-open.jpg), [dark](2026-12-30-map-redesign/ride-dark.jpg))
@@ -104,7 +120,12 @@ The current journey from the server decides which screen shows, as it does today
 - One 3D car sits on the track, with its stripe in the line color. It is drawn far larger than life so it can be seen.
 - Track ahead is in the line color, and track behind is grey. Stops on this train's route are marked and named.
 - The camera follows the train from behind and above. Dragging the map stops the following, and the location button resumes it.
-- The car glides between position updates instead of jumping. It must sit where the server says the train is, and never run ahead of it.
+- The car glides between position updates instead of jumping. The server's coordinates run in a straight line between stations, so the app keeps today's step of placing that progress on the real track. The car never runs ahead of the server.
+
+**Waiting for the chosen train (my call)**
+
+- You can choose a train that is still a few stops away. Until it reaches the platform, the sign shows the boarding station, and the car waits there.
+- The line below reads "열차를 기다리는 중", with no minutes. The "…" menu works as usual, and 내렸어요 appears once the train leaves.
 
 **Panel**
 
@@ -123,6 +144,8 @@ The current journey from the server decides which screen shows, as it does today
 - While points are being sent, the panel shows progress.
 - When done, it shows "선릉 도착" with two buttons: 타임라인에 합치기 and 완료. The mockup was made before the merge decision and shows only 완료.
 - After a merge, the merge button is replaced by "타임라인에 합쳤어요". 완료 returns to home.
+- After 여기까지 저장하고 끝내기, the title is "기록을 저장했어요" instead of an arrival, and the map shows only the recorded path **(my call)**.
+- The server remembers that a ride was merged, so the button doesn't return after a reload **(my call)**.
 - If sending fails, the panel gives the reason in one sentence, says the ride is still saved, and offers 다시 보내기 and 나중에. Starting another ride after 나중에 still cancels the failed one, as today.
 
 ### Settings ([mockup](2026-12-30-map-redesign/settings.jpg))
@@ -148,13 +171,18 @@ It opens from the button at the top right of every screen and covers the map wit
 
 **Saved routes.** A new table holds the name, order, and complete itinerary of each saved route, with endpoints to list, add, rename, reorder, and delete. Starting one uses the existing `POST /api/journeys`. Saved itineraries are the owner's data, unlike the search cache: later changes to the itinerary model must keep old ones readable.
 
+**Train list.** It returns every approaching train instead of three, and the coordinates of the stops before the boarding station.
+
+**Journey response.** It gains this ride's scheduled time, the line of each part of the trip for the multicolor map, whether the ride ended early, and whether it was merged or dismissed.
+
 **Alarm settings.** The stop count and the transfer choice are stored in SQLite, with endpoints to read and change them. A change applies to the ride in progress.
 
 **When the alarm fires:**
 
-- It fires once per train ride, when the train leaves the station N stops before the destination. With N = 1 this is today's behavior.
-- If the feed skips that moment, it fires at the next update that shows the train past it, but never after arrival at the destination.
-- If the ride has fewer than N stops, it fires on boarding.
+- It fires once per train, when the train leaves the station N stops before the destination. With N = 1 this is today's behavior.
+- If the feed skips that moment, it fires at the next update that shows the train past it. It never fires once the ride is complete, and the server already treats 접근 at the destination as complete.
+- If the ride has N stops or fewer, it fires when the train leaves the boarding station, not when the train is chosen.
+- After 다른 열차를 탔어요, the new train can alert again **(my call)**. Today it can't.
 - With transfers off, only the last ride of the journey alerts.
 - A ride that has already alerted does not alert again when the setting changes.
 - The message becomes "곧 {역}에서 내려요. 하차를 준비하세요." It has no stop count, so it is still right if delivery is retried after a restart **(my call)**.
