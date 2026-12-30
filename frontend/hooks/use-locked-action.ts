@@ -55,5 +55,5 @@ export function useLockedAction(resetKey: string) {
     }
   }, []);
 
-  return { run, locked: state !== "ready", error };
+  return { run, locked: state !== "ready", succeeded: state === "done", error };
 }

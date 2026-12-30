@@ -618,3 +618,39 @@ button.station-sign__center {
   font-size: 13px;
   font-weight: 700;
 }
+
+/* Finished */
+.panel__title {
+  margin: 4px 0 6px;
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1.2;
+  word-break: keep-all;
+}
+.panel__title--message {
+  font-size: 22px;
+}
+.panel__body > .panel__note {
+  margin: 0 0 18px;
+  font-size: 18px;
+}
+.send-progress {
+  display: block;
+  width: 100%;
+  height: 12px;
+  margin: 14px 0 4px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 6px;
+  background: var(--fill);
+  appearance: none;
+}
+.send-progress::-webkit-progress-bar {
+  background: var(--fill);
+}
+.send-progress::-webkit-progress-value {
+  background: var(--ink);
+}
+.send-progress::-moz-progress-bar {
+  background: var(--ink);
+}

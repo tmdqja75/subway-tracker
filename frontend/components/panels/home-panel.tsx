@@ -2,10 +2,8 @@
 
 import { useLockedAction } from "../../hooks/use-locked-action";
 import { startJourney } from "../../lib/api";
-import { geometryForLiveLeg } from "../../lib/geometry";
-import { getLineColor } from "../../lib/line-colors";
-import type { MapScene } from "../../lib/map-scene";
-import type { Coordinate, LegStation, SavedRoute } from "../../lib/types";
+import { type MapScene, tripOverview } from "../../lib/map-scene";
+import type { SavedRoute } from "../../lib/types";
 import { Button } from "../ui/button";
 import { LineBar } from "../ui/line-bar";
 
@@ -13,28 +11,10 @@ export const START_ERROR = "여정을 시작하지 못했어요. 잠시 후 다�
 
 /** The first saved route, or central Seoul. */
 export function homeScene(routes: SavedRoute[]): MapScene {
-  const legs = routes[0]?.itinerary.legs ?? [];
-  const lines = legs.map((leg, index) => ({
-    id: String(index), path: geometryForLiveLeg(leg), color: getLineColor(leg.line_key),
-  }));
-  const stop = (id: string, at: LegStation | undefined, end: boolean) => at ? [{
-    id,
-    name: at.name,
-    position: [at.lat, at.lon] as Coordinate,
-    color: "ink",
-    size: end ? "large" as const : "small" as const,
-    label: end,
-  }] : [];
-  return {
-    key: `home:${routes[0]?.id ?? "city"}`,
-    lines,
-    stops: [
-      ...legs.flatMap((leg, index) => stop(String(index), leg.stations[0], index === 0)),
-      ...stop("end", legs.at(-1)?.stations.at(-1), true),
-    ],
-    trains: [],
-    camera: legs.length ? { mode: "fit", points: lines.flatMap((line) => line.path) } : { mode: "city" },
-  };
+  const first = routes[0];
+  return first
+    ? { key: `home:${first.id}`, ...tripOverview(first.itinerary.legs) }
+    : { key: "home:city", lines: [], stops: [], trains: [], camera: { mode: "city" } };
 }
 
 interface HomePanelProps {
