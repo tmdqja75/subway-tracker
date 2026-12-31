@@ -1,6 +1,8 @@
-"""Station registry loaded from the Seoul station master CSV.
+"""Station registry loaded from the station CSV.
 
 CSV columns: 역사_ID, 역사명, 호선, 위도, 경도
+Seoul's rows come from its station master. Busan's rows (IDs "B<feed lineId>-<order>")
+come from Tmap's stop lists, in the subway feed's station order.
 Used for station-name autocomplete and geocoding route-search endpoints.
 Coordinates along a chosen route come from Tmap's passStopList instead.
 """
@@ -9,9 +11,12 @@ import csv
 import re
 from pathlib import Path
 
+from .lines import BUSAN_LINES
 from .models import Station
 
 _PAREN = re.compile(r"\(.*?\)")
+_IGNORED = re.compile(r"[\s.·]")
+_ONE_PLACE_DEGREES = 0.05  # about 5 km; stations of one interchange are far closer
 _DISPLAY_LINE_BY_RAW = {
     # The station master keeps older Korail corridor/branch names for segments
     # folded into a branded line; Tmap/journeys always use the branded name
@@ -38,9 +43,10 @@ def normalize_name(name: str) -> str:
     """Normalize a station name for matching across data sources.
 
     Tmap says "서울역", the CSV says "서울", the realtime API says "서울" —
-    strip parentheticals, whitespace and a trailing 역.
+    strip parentheticals, whitespace and a trailing 역. In Busan Tmap writes
+    "괘법 르네시떼" and "경성대.부경대", the feed "괘법르네시떼" and "경성대·부경대".
     """
-    name = _PAREN.sub("", name).strip()
+    name = _IGNORED.sub("", _PAREN.sub("", name))
     if name.endswith("역") and len(name) > 1:
         name = name[:-1]
     return name
@@ -104,6 +110,20 @@ class StationRegistry:
 
     def get(self, station_id: str) -> Station | None:
         return self._by_id.get(station_id)
+
+    def needs_choice(self, name: str) -> bool:
+        """Whether a bare name could send the rider to the wrong place.
+
+        시청 is in Seoul and Busan, and Busan has two distant 좌천. Names only
+        Seoul uses keep resolving to their first match.
+        """
+        places = self._by_norm.get(normalize_name(name), [])
+        if not any(s.line in BUSAN_LINES for s in places):
+            return False
+        return any(
+            max(values) - min(values) > _ONE_PLACE_DEGREES
+            for values in ([s.lat for s in places], [s.lon for s in places])
+        )
 
     def find(self, name: str, line: str | None = None) -> Station | None:
         candidates = self._by_norm.get(normalize_name(name), [])
