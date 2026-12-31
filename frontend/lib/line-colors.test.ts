@@ -38,6 +38,16 @@ describe("getLineColor", () => {
   });
 });
 
+it("tells Busan's lines from Seoul's", () => {
+  expect(getLineColor("부산1호선")).toBe("#F66130");
+  expect(getLineColor("부산1호선")).not.toBe(getLineColor("1호선"));
+  const busan = ["부산1호선", "부산2호선", "부산3호선", "부산4호선", "동해선", "부산김해경전철"];
+  expect(new Set(busan.map(getLineColor)).size).toBe(6);
+  expect(busan.map(getLineColor)).not.toContain(LINE_COLOR_FALLBACK);
+  expect(busan.map(shortLineLabel)).toEqual(["1", "2", "3", "4", "동해", "김해"]);
+  expect(["부산1호선", "동해선", "부산김해경전철"].map(lineLabel)).toEqual(["부산1", "동해", "부산김해경전철"]);
+});
+
 describe("shortLineLabel", () => {
   it("abbreviates numbered and named lines", () => {
     expect(shortLineLabel("2호선")).toBe("2");
