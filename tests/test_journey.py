@@ -2291,3 +2291,135 @@ async def test_stopping_on_the_timetable_never_goes_behind_the_last_logged_stop(
     clock.now += 20  # 290 s of 480: the timetable says stop 2.4
     await manager.stop_and_send()
     _assert_one_way(manager, j)
+
+
+def _script_feed(monkeypatch, clock, leg, *answers):
+    """Drive `_tick` through (seconds later, answer) pairs.
+
+    An answer is (stop index, status), "before" for a train still short of
+    boarding, None for a feed without the train, or "down" for a failed request.
+    """
+    current: list = [None]
+
+    async def locate(base_url, leg_, train_no):
+        answer = current[0]
+        if answer == "down":
+            raise SubwayApiError("feed down")
+        if answer is None:
+            return None
+        if answer == "before":
+            return LegTrainStatus(leg_index=None, status="approaching", station_name="앞역")
+        index, status = answer
+        return LegTrainStatus(leg_index=index, status=status, station_name=leg.stations[index].name)
+
+    monkeypatch.setattr(journey_mod, "locate_train", locate)
+
+    async def play(manager, j):
+        for seconds, answer in answers:
+            clock.now += seconds
+            current[0] = answer
+            await manager._tick(j)
+
+    return play
+
+
+@pytest.fixture
+def ending(manager, monkeypatch):
+    """`quiet`, but the end of the last leg shows as PUSHING."""
+    monkeypatch.setattr(manager, "_start_tracker", lambda: None)
+    monkeypatch.setattr(manager, "_start_push", lambda j, *a, **k: setattr(j, "state", JourneyState.PUSHING))
+    return manager, _clock(monkeypatch, 1_000_000.0)
+
+
+async def test_a_train_leaving_the_last_stop_ends_the_leg(ending, monkeypatch):
+    manager, clock = ending
+    j = await manager.start_journey(make_itinerary())
+    await manager.board("3001")
+    await _script_feed(monkeypatch, clock, j.leg, (60, (0, "departed")), (240, (2, "departed")))(manager, j)
+    assert j.state == JourneyState.PUSHING
+
+
+async def test_a_feed_outage_becomes_timed_after_90_seconds(ending, monkeypatch):
+    manager, clock = ending
+    j = await manager.start_journey(make_itinerary())
+    await manager.board("3001")
+    await _script_feed(monkeypatch, clock, j.leg, (0, "down"), (5, "down"), (55, "down"))(manager, j)
+    assert j.tracking_mode == "realtime"
+    await _script_feed(monkeypatch, clock, j.leg, (31, "down"))(manager, j)
+    assert j.tracking_mode == "timer"
+    assert manager.db.get_journey(j.id)["tracking_mode"] == "timer"
+
+
+async def test_a_short_outage_keeps_the_live_train(ending, monkeypatch):
+    manager, clock = ending
+    j = await manager.start_journey(make_itinerary())
+    await manager.board("3001")
+    await _script_feed(
+        monkeypatch, clock, j.leg,
+        (0, "down"), (30, "down"), (10, (0, "departed")), (40, "down"), (20, "down"),
+    )(manager, j)
+    assert j.tracking_mode == "realtime"
+
+
+async def test_timed_tracking_carries_on_from_the_last_logged_stop(ending, monkeypatch):
+    # The live train runs twice as fast as the 120 s a stop on the timetable.
+    manager, clock = ending
+    j = await manager.start_journey(_off_track_itinerary())
+    await manager.board("3001")
+    await _script_feed(
+        monkeypatch, clock, j.leg,
+        (0, (0, "departed")), (60, (1, "arrived")), (60, (2, "arrived")), (0, "down"), (91, "down"),
+    )(manager, j)
+    assert (j.tracking_mode, j.state) == ("timer", JourneyState.ON_TRAIN)
+    assert j.last_status.station_index in (2, 3)
+    await _script_feed(monkeypatch, clock, j.leg, (120, "down"), (240, "down"))(manager, j)
+    assert j.leg_idx == 1  # reached the transfer on the timer
+    _assert_one_way(manager, j)
+
+
+async def test_an_outage_before_the_train_arrives_times_the_ride_from_now(ending, monkeypatch):
+    # 600 s on the platform is far longer than the 240 s ride: counting from the tap would end it at once.
+    manager, clock = ending
+    j = await manager.start_journey(make_itinerary())
+    await manager.board("3001")
+    await _script_feed(monkeypatch, clock, j.leg, (600, "before"), (5, "down"), (91, "down"))(manager, j)
+    assert (j.tracking_mode, j.state) == ("timer", JourneyState.ON_TRAIN)
+    assert j.last_status.station_index == 0
+
+
+async def test_a_restart_keeps_the_moved_timetable(ending, monkeypatch):
+    manager, clock = ending
+    j = await manager.start_journey(make_itinerary())
+    await manager.board("3001")
+    await _script_feed(monkeypatch, clock, j.leg, (600, "before"), (5, "down"), (91, "down"))(manager, j)
+    manager.resume_from_db()
+    await manager._tick(manager.active)
+    assert (manager.active.tracking_mode, manager.active.state) == ("timer", JourneyState.ON_TRAIN)
+
+
+async def test_a_backward_jump_in_the_feed_keeps_one_line(ending, monkeypatch):
+    manager, clock = ending
+    j = await manager.start_journey(_off_track_itinerary())
+    await manager.board("3001")
+    await _script_feed(
+        monkeypatch, clock, j.leg,
+        (90, (1, "arrived")), (30, (1, "departed")), (90, (2, "arrived")), (5, (1, "approaching")),
+        (25, (2, "departed")), (240, (4, "arrived")),
+    )(manager, j)
+    assert j.leg_idx == 1
+    _assert_one_way(manager, j)
+
+
+async def test_the_alarm_still_fires_after_an_outage(alarm_manager, monkeypatch):
+    clock = _clock(monkeypatch, 1_000_000.0)
+    j = await alarm_manager.start_journey(_alarm_ride(_alarm_leg(5)))
+    await alarm_manager.board("3001")
+    play = _script_feed(monkeypatch, clock, j.leg, (0, (0, "departed")), (0, "down"), (91, "down"))
+    await play(alarm_manager, j)
+    assert (j.tracking_mode, alarm_manager.notification_sender.calls) == ("timer", [])
+    while j.state == JourneyState.ON_TRAIN and clock.now < 1_010_000:
+        clock.now += 10
+        await alarm_manager._tick(j)
+        await asyncio.sleep(0)
+    assert alarm_manager.notification_sender.calls == [(j.id, 0, "역4")]
+    alarm_manager._stop_push()
