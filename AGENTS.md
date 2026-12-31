@@ -220,7 +220,7 @@ Two tracking modes per leg, chosen in `board()`:
   (`_next_poll_delay`): fast near station events, slows to ~30s cruising.
   Train missing from feed, or the feed failing, for >90s -> falls back to timer
   mode. `_fall_back_to_timer` moves `leg_started_at` so the estimate continues
-  from the train's last known stop, not from the boarding time.
+  from where the train was when the feed lost it, not from the boarding time.
 - **timer**: uncovered line or no train picked. Advance along stations by
   Tmap `sectionTime` elapsed fraction, no live data.
 

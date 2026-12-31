@@ -14,8 +14,8 @@ frontend served from the same app in production.
 |---|---|
 | Tmap Transit API (`transit/routes`) | route search, per-leg station lists + coordinates, leg travel times |
 | Seoul realtime subway position (OA-12764, `realtimePosition`) | tracking the boarded train and showing every train you could take, before and after the boarding station |
+| Self-hosted subway feed, `/subway/busan` | the same tracking for Busan: live trains on 1–4호선, timetable trains on 동해선 and 부산김해경전철; no API key needed |
 | OpenFreeMap (`tiles.openfreemap.org`, OpenStreetMap data) | the rider map's background, loaded by the browser; no key needed |
-| Self-hosted subway feed, `/subway/busan` | the same for Busan: live trains on 1–4호선, timetable trains on 동해선 and 부산김해경전철; no API key needed |
 | Station master CSV (OA-21232, plus 158 Busan stations) | station-name autocomplete + geocoding search endpoints |
 | Reitti `POST /api/v1/ingest/owntracks` | final trace upload (one OwnTracks point per request; deduped by timestamp, so retries are safe) |
 | FlightAware AeroAPI `GET /flights/{ident}`, `/flights/{id}/track` | optional flight logging: look up a flight you took and fetch its recorded track (billed per call, about $0.017 per flight) |

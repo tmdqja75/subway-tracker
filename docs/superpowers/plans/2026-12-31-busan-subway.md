@@ -200,7 +200,7 @@ These two changes affect every line.
 - Test: `tests/test_journey.py`
 
 **Interfaces:**
-- Produces: `JourneyManager._fall_back_to_timer(self, j: ActiveJourney, now: float) -> None`. Sets timer mode, clears `missing_since`, and moves `leg_started_at` so the timer starts where the train is: `now - max(section_time, 60) * (idx + fraction) / (station count - 1)`. `idx, fraction` come from `_hop_position(j, now)`; if `idx < j.logged_idx`, use `j.logged_idx, 0.0`. Persists `tracking_mode` and `leg_started_at`.
+- Produces: `JourneyManager._fall_back_to_timer(self, j: ActiveJourney, now: float) -> None`. Sets timer mode, clears `missing_since`, and moves `leg_started_at` so the timer starts where the train is: `now - max(section_time, 60) * (idx + fraction) / (station count - 1)`. `now` here is the moment the feed lost the train (`missing_since`), or the present while the train has not reached the rider. `idx, fraction` come from `_hop_position(j, now)`; if `idx < j.logged_idx`, use `j.logged_idx, 0.0`. Persists `tracking_mode` and `leg_started_at`.
 - `_tick` catches `SubwayApiError` around `_realtime_update` and counts it toward the same 90 seconds (`LOST_TRAIN_FALLBACK_SECONDS`) as a missing train. It keeps apart "no answer" and "answered without the train", because Task 5 needs the difference.
 - `_realtime_update` completes the leg whenever `idx` is the last planned stop, whatever the status.
 

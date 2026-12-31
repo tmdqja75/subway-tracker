@@ -1084,8 +1084,12 @@ class JourneyManager:
         """Carry on by the timetable from where the train was last known to be.
 
         Counting from the boarding tap would put a ride ahead by however long
-        the rider waited for the train, and could end it on the spot.
+        the rider waited for the train, and could end it on the spot. The train
+        kept moving while the feed was silent, so count from when it was last
+        seen, unless it had not reached the rider yet.
         """
+        if j.logged_idx > 0 or (j.last_status and j.last_status.status != "before_leg"):
+            now = j.missing_since or now
         idx, fraction = self._hop_position(j, now)
         if idx < j.logged_idx:
             idx, fraction = j.logged_idx, 0.0

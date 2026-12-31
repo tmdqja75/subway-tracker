@@ -2425,6 +2425,50 @@ async def test_the_alarm_still_fires_after_an_outage(alarm_manager, monkeypatch)
     alarm_manager._stop_push()
 
 
+async def test_the_alarm_after_an_outage_comes_before_the_train_does(alarm_manager, monkeypatch):
+    # 75 s a hop: the train leaves 역3 at 225 s and is at 역4 at 300 s, whatever the feed does.
+    clock = _clock(monkeypatch, 1_000_000.0)
+    j = await alarm_manager.start_journey(_alarm_ride(_alarm_leg(5)))
+    await alarm_manager.board("3001")
+    play = _script_feed(
+        monkeypatch, clock, j.leg, (0, (0, "departed")), (75, (1, "arrived")), (5, "down"), (91, "down"),
+    )
+    await play(alarm_manager, j)
+    while not alarm_manager.notification_sender.calls and clock.now < 1_001_000:
+        clock.now += 5
+        await alarm_manager._tick(j)
+        await asyncio.sleep(0)
+    assert 1_000_225 <= clock.now <= 1_000_240
+    alarm_manager._stop_push()
+
+
+async def test_an_outage_with_the_train_at_the_platform_counts_from_when_it_was_seen(ending, monkeypatch):
+    manager, clock = ending
+    j = await manager.start_journey(make_itinerary())
+    await manager.board("3001")
+    await _script_feed(monkeypatch, clock, j.leg, (60, (0, "arrived")), (5, "down"), (91, "down"))(manager, j)
+    assert (j.tracking_mode, j.leg_started_at) == ("timer", 1_000_065)
+
+
+async def test_getting_off_after_an_outage_keeps_the_stops_that_were_seen(ending, monkeypatch):
+    # 90 s a hop, lost at the fifth stop, off the train on time at the eighth.
+    manager, clock = ending
+    leg = _alarm_leg(8).model_copy(update={"section_time": 630})
+    j = await manager.start_journey(_alarm_ride(leg))
+    await manager.board("3001")
+    await _script_feed(
+        monkeypatch, clock, leg, (0, (0, "departed")), *((90, (i, "arrived")) for i in range(1, 5)),
+        (5, "down"), (91, "down"),
+    )(manager, j)
+    seen = [p.ts for p in manager.db.get_points(j.id) if p.ts <= 1_000_360]
+    while clock.now + 5 <= 1_000_630:
+        clock.now += 5
+        await manager._tick(j)
+    if j.state == JourneyState.ON_TRAIN:  # the estimate may finish the leg itself
+        await manager.alight()
+    assert [p.ts for p in manager.db.get_points(j.id) if p.ts <= 1_000_360] == seen
+
+
 def _gimhae_itinerary(line_key: str = "부산김해경전철") -> Itinerary:
     """공항 → 사상, the line's last stop, 120 s a hop, with a stop 4 m off the track like Tmap's."""
     names = ["공항", "서부산 유통지구", "괘법 르네시떼", "사상"]
