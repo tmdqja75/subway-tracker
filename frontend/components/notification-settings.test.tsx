@@ -54,6 +54,9 @@ function mockServer(
   vi.mocked(getNotificationSubscriptionStatus).mockResolvedValue(status);
 }
 
+const switchedTo = (on: boolean) => waitFor(() =>
+  expect(screen.getByRole("switch", { name: "알림 받기" })).toHaveAttribute("aria-checked", String(on)));
+
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
@@ -70,14 +73,14 @@ describe("NotificationSettings", () => {
     vi.mocked(registerNotificationSubscription).mockResolvedValue({ enabled: true });
 
     render(<NotificationSettings />);
-    const toggle = await screen.findByRole("switch", { name: "도착 알림" });
+    const toggle = await screen.findByRole("switch", { name: "알림 받기" });
     expect(toggle).toHaveAttribute("aria-checked", "false");
     expect(requestPermission).not.toHaveBeenCalled();
 
     fireEvent.click(toggle);
 
-    await waitFor(() => expect(screen.getByText("알림이 켜져 있어요.")).toBeVisible());
-    expect(screen.getByRole("switch", { name: "도착 알림" })).toHaveAttribute("aria-checked", "true");
+    await switchedTo(true);
+    expect(screen.getByRole("switch", { name: "알림 받기" })).toHaveAttribute("aria-checked", "true");
     expect(window.navigator.serviceWorker.register).toHaveBeenCalledWith("/service-worker.js");
     expect(registration.pushManager.subscribe).toHaveBeenCalledWith({
       userVisibleOnly: true,
@@ -95,20 +98,20 @@ describe("NotificationSettings", () => {
   it("shows unsupported, disabled-server, denied, enabled, and API-error states without prompting", async () => {
     mockServer();
     render(<NotificationSettings />);
-    expect(await screen.findByText("이 브라우저에서는 푸시 알림을 지원하지 않아요.")).toBeVisible();
+    expect(await screen.findByText("이 브라우저는 알림을 지원하지 않아요.")).toBeVisible();
     expect(vi.mocked(getNotificationConfig)).not.toHaveBeenCalled();
     cleanup();
 
     installPushSupport();
     mockServer({ enabled: false, public_key: null });
     render(<NotificationSettings />);
-    expect(await screen.findByText("서버 알림 기능이 꺼져 있어요.")).toBeVisible();
+    expect(await screen.findByText("서버 알림이 꺼져 있어요.")).toBeVisible();
     cleanup();
 
     const denied = installPushSupport("denied");
     mockServer();
     render(<NotificationSettings />);
-    expect(await screen.findByText("브라우저에서 알림을 차단했어요.")).toBeVisible();
+    expect(await screen.findByText("브라우저에서 알림이 차단되어 있어요.")).toBeVisible();
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
     expect(denied.requestPermission).not.toHaveBeenCalled();
     cleanup();
@@ -118,7 +121,7 @@ describe("NotificationSettings", () => {
     mockServer(undefined, { enabled: true });
     vi.mocked(registerNotificationSubscription).mockResolvedValue({ enabled: true });
     render(<NotificationSettings />);
-    expect(await screen.findByText("알림이 켜져 있어요.")).toBeVisible();
+    await switchedTo(true);
     cleanup();
 
     installPushSupport();
@@ -133,7 +136,7 @@ describe("NotificationSettings", () => {
     vi.mocked(registerNotificationSubscription).mockRejectedValue(new Error("server rejected subscription"));
     render(<NotificationSettings />);
 
-    fireEvent.click(await screen.findByRole("switch", { name: "도착 알림" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "알림 받기" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("알림 설정을 확인하지 못했어요.");
     expect(screen.getByRole("button", { name: "다시 확인" })).toBeVisible();
@@ -144,7 +147,7 @@ describe("NotificationSettings", () => {
     mockServer();
     render(<NotificationSettings />);
 
-    await screen.findByText("브라우저에서 알림을 차단했어요.");
+    await screen.findByText("브라우저에서 알림이 차단되어 있어요.");
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
     expect(requestPermission).not.toHaveBeenCalled();
   });
@@ -157,12 +160,12 @@ describe("NotificationSettings", () => {
     vi.mocked(unsubscribeNotification).mockResolvedValue({ ok: true });
     render(<NotificationSettings />);
 
-    const toggle = await screen.findByRole("switch", { name: "도착 알림" });
+    const toggle = await screen.findByRole("switch", { name: "알림 받기" });
     expect(toggle).toHaveAttribute("aria-checked", "true");
     fireEvent.click(toggle);
 
-    await waitFor(() => expect(screen.getByText("알림이 꺼져 있어요.")).toBeVisible());
-    expect(screen.getByRole("switch", { name: "도착 알림" })).toHaveAttribute("aria-checked", "false");
+    await switchedTo(false);
+    expect(screen.getByRole("switch", { name: "알림 받기" })).toHaveAttribute("aria-checked", "false");
     expect(subscription.unsubscribe).toHaveBeenCalledOnce();
     expect(unsubscribeNotification).toHaveBeenCalledWith("https://push.example/current", expect.any(AbortSignal));
     expect(subscription.unsubscribe.mock.invocationCallOrder[0]).toBeLessThan(
@@ -175,11 +178,11 @@ describe("NotificationSettings", () => {
     mockServer(undefined, { enabled: true });
     vi.mocked(registerNotificationSubscription).mockResolvedValue({ enabled: true });
     render(<NotificationSettings />);
-    const toggle = await screen.findByRole("switch", { name: "도착 알림" });
+    const toggle = await screen.findByRole("switch", { name: "알림 받기" });
     expect(toggle).toHaveAttribute("aria-checked", "false");
     fireEvent.click(toggle);
     await waitFor(() => expect(registerNotificationSubscription).toHaveBeenCalledOnce());
-    expect(await screen.findByText("알림이 켜져 있어요.")).toBeVisible();
+    await switchedTo(true);
   });
 
   it("restores this device's existing subscription on the server after data loss", async () => {
@@ -188,7 +191,7 @@ describe("NotificationSettings", () => {
     mockServer(undefined, { enabled: false });
     vi.mocked(registerNotificationSubscription).mockResolvedValue({ enabled: true });
     render(<NotificationSettings />);
-    expect(await screen.findByText("알림이 켜져 있어요.")).toBeVisible();
+    await switchedTo(true);
     expect(registerNotificationSubscription).toHaveBeenCalledWith({
       endpoint: subscription.endpoint,
       keys: { p256dh: "browser-public-key", auth: "browser-auth" },
@@ -201,7 +204,7 @@ describe("NotificationSettings", () => {
     mockServer();
     vi.mocked(registerNotificationSubscription).mockRejectedValue(new Error("offline"));
     render(<NotificationSettings />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("offline");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^알림 설정을 확인하지 못했어요\.$/);
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
   });
 
@@ -213,11 +216,11 @@ describe("NotificationSettings", () => {
     vi.mocked(registerNotificationSubscription).mockResolvedValue({ enabled: true });
     vi.mocked(unsubscribeNotification).mockResolvedValue({ ok: true });
     render(<NotificationSettings />);
-    const toggle = await screen.findByRole("switch", { name: "도착 알림" });
+    const toggle = await screen.findByRole("switch", { name: "알림 받기" });
     expect(toggle).toHaveAttribute("aria-checked", "false");
     expect(registerNotificationSubscription).not.toHaveBeenCalled();
     fireEvent.click(toggle);
-    expect(await screen.findByText("알림이 켜져 있어요.")).toBeVisible();
+    await switchedTo(true);
     expect(oldSubscription.unsubscribe).toHaveBeenCalledOnce();
     expect(unsubscribeNotification).toHaveBeenCalledWith(oldSubscription.endpoint, expect.any(AbortSignal));
     expect(registration.pushManager.subscribe).toHaveBeenCalledOnce();

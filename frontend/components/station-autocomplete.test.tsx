@@ -154,13 +154,13 @@ describe("StationAutocomplete", () => {
 
     expect(input).toHaveValue("강남");
     expect(screen.getByTestId("selected-station")).toHaveTextContent("0222");
-    const selectedConfirmation = screen.getByText("선택됨: 강남 · 2호선");
+    const selectedConfirmation = screen.getByText("강남 2호선");
     expect(selectedConfirmation).toHaveAttribute("role", "status");
     expect(input.getAttribute("aria-describedby")).toContain(selectedConfirmation.id);
 
     fireEvent.change(input, { target: { value: "강남역" } });
     expect(screen.getByTestId("selected-station")).toHaveTextContent("none");
-    expect(screen.queryByText("선택됨: 강남 · 2호선")).not.toBeInTheDocument();
+    expect(screen.queryByText("강남 2호선")).not.toBeInTheDocument();
     expect(input).not.toHaveAttribute("aria-describedby");
   });
 
@@ -189,7 +189,7 @@ describe("StationAutocomplete", () => {
     fireEvent.click(screen.getByRole("option", { name: "강남 신분당선" }));
 
     expect(screen.getByTestId("selected-station")).toHaveTextContent("D07");
-    expect(screen.getByText("선택됨: 강남 · 신분당선")).toBeVisible();
+    expect(screen.getByText("강남 신분당선")).toBeVisible();
   });
 
   it("merges parent validation and selected-station descriptions on the combobox", () => {
@@ -197,7 +197,7 @@ describe("StationAutocomplete", () => {
 
     const input = screen.getByRole("combobox", { name: "출발역" });
     const validationError = screen.getByText("출발역을 확인해 주세요.");
-    const selectedConfirmation = screen.getByText("선택됨: 강남 · 2호선");
+    const selectedConfirmation = screen.getByText("강남 2호선");
     expect(input).toHaveAttribute("aria-invalid", "true");
     expect(input.getAttribute("aria-describedby")).toContain(validationError.id);
     expect(input.getAttribute("aria-describedby")).toContain(selectedConfirmation.id);

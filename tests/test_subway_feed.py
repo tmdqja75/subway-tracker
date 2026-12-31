@@ -2,6 +2,7 @@ import httpx
 import pytest
 import respx
 
+from app import subway_feed
 from app.subway_feed import SubwayApiError, TrainEntry, _stations_between, _step, fetch_line_snapshot
 
 
@@ -459,3 +460,79 @@ def test_boarding_context_from_snapshot_lists_preceding_stations():
     snapshot = _parse_snapshot(_payload(("P1", [], []), ("P2", [], []), ("A", [], []), ("B", [], [])))
 
     assert boarding_context_from_snapshot(snapshot, _leg("3호선", "A", "B")) == ["P1", "P2"]
+
+
+EXPRESS_LINE = ["A", "b", "c", "D", "e", "f", "G"]  # an express stops at A, D, G
+
+
+def _train_at(name: str, status: str = "도착") -> list[StationSnapshot]:
+    return [
+        StationSnapshot(
+            name=n, up=[],
+            dn=[TrainEntry(status=status, kind="급행", dest="G", no="1")] if n == name else [],
+        )
+        for n in EXPRESS_LINE
+    ]
+
+
+@pytest.mark.parametrize(("at", "index", "status", "station"), [
+    ("A", 0, "arrived", "A"), ("b", 0, "departed", "A"), ("c", 0, "departed", "A"),
+    ("D", 1, "arrived", "D"), ("e", 1, "departed", "D"), ("f", 1, "departed", "D"),
+    ("G", 2, "arrived", "G"),
+])
+async def test_locate_train_matches_express_positions_to_planned_stops(monkeypatch, at, index, status, station):
+    async def fake(*_):
+        return _train_at(at)
+
+    monkeypatch.setattr(subway_feed, "fetch_line_snapshot", fake)
+
+    found = await subway_feed.locate_train("", _leg("9호선", "A", "D", "G"), "1")
+
+    assert (found.leg_index, found.status, found.station_name) == (index, status, station)
+
+
+def test_onboard_candidates_place_an_express_between_planned_stops():
+    (train,) = onboard_candidates_from_snapshot(_train_at("e"), _leg("9호선", "A", "D", "G"), now=1)
+
+    assert (train.station_index, train.status, train.station_name) == (1, "departed", "D")
+
+
+def test_arrivals_include_every_approaching_train():
+    at = {"S0": "5", "S2": "4", "S3": "3", "S5": "2", "S6": "1"}
+    snapshot = [
+        StationSnapshot(
+            name=name, up=[],
+            dn=[TrainEntry(status="도착", kind="일반", dest="S8", no=at[name])] if name in at else [],
+        )
+        for name in (f"S{i}" for i in range(9))
+    ]
+
+    trains = arrivals_from_snapshot(snapshot, _leg("4호선", "S7", "S8"))
+
+    assert [(t.train_no, t.stations_away) for t in trains] == [
+        ("1", 1), ("2", 2), ("3", 4), ("4", 5), ("5", 7),
+    ]
+
+
+def _line_2(**train_at: int) -> list[StationSnapshot]:
+    """Main loop 0..42 plus a branch from 43; trains run in the +1 direction ("up")."""
+    return [
+        StationSnapshot(
+            name=f"역{i}",
+            up=[TrainEntry("도착", "일반", "성수", no) for no, idx in train_at.items() if idx == i],
+            dn=[TrainEntry("도착", "일반", "성수", f"dn-{no}") for no, idx in train_at.items() if idx == i],
+        )
+        for i in range(47)
+    ]
+
+
+def test_loop_line_does_not_list_trains_already_ahead():
+    trains = arrivals_from_snapshot(_line_2(behind=8, ahead=12), _leg("2호선", "역10", "역11"))
+
+    assert [t.train_no for t in trains] == ["behind"]
+
+
+def test_loop_line_does_not_list_branch_trains():
+    trains = arrivals_from_snapshot(_line_2(behind=12, branch=45), _leg("2호선", "역10", "역9"))
+
+    assert [t.train_no for t in trains] == ["dn-behind"]

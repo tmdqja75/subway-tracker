@@ -1,193 +1,188 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useCurrentJourney } from "../hooks/use-current-journey";
-import { getLineColor } from "../lib/line-colors";
-import type { CurrentJourneyResponse, Itinerary } from "../lib/types";
-import { NotificationSettings } from "./notification-settings";
-import { JourneySearch } from "./journey-search";
-import { LiveJourney } from "./live-journey";
-import { JourneyStepper, type JourneyStep } from "./journey-stepper";
-import { RouteList } from "./route-list";
-import { TrainPicker } from "./train-picker";
-import { TransferStatus } from "./transfer-status";
+import { useDisplaySettings } from "../hooks/use-display-settings";
+import { useHashView } from "../hooks/use-hash-view";
+import { getSavedRoutes } from "../lib/api";
+import type { MapScene } from "../lib/map-scene";
+import type { SavedRoute } from "../lib/types";
+import type { MapInset } from "./map/engine";
+import { MapStage } from "./map/map-stage";
+import { FinishedPanel } from "./panels/finished-panel";
+import { HomePanel, homeScene } from "./panels/home-panel";
+import { PickTrainPanel } from "./panels/pick-train-panel";
+import { RidePanel } from "./panels/ride-panel";
+import { SearchPanel } from "./panels/search-panel";
+import { SettingsPanel } from "./panels/settings-panel";
 import { Button } from "./ui/button";
-import { Card } from "./ui/card";
-import { StatusBanner } from "./ui/status-banner";
 
-function stepFor(snapshot: CurrentJourneyResponse | null, hasRoutes: boolean): JourneyStep {
-  if (snapshot === null || snapshot.state === "idle") {
-    return hasRoutes ? "경로" : "검색";
-  }
+const CITY = homeScene([]);
 
-  switch (snapshot.state) {
-    case "awaiting_board":
-      return "탑승";
-    case "on_train":
-      return "이동";
-    case "pushing":
-    case "completed":
-    case "push_failed":
-      return "완료";
-  }
+function useSavedRoutes() {
+  const [routes, setRoutes] = useState<SavedRoute[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(() => {
+    setFailed(false);
+    getSavedRoutes().then(setRoutes, () => setFailed(true));
+  }, []);
+  useEffect(load, [load]);
+  return { routes, failed, load, setRoutes };
 }
 
-function activeStateLabel(snapshot: Exclude<CurrentJourneyResponse, { state: "idle" }>): string {
-  switch (snapshot.state) {
-    case "on_train":
-      return "열차 이동";
-    case "pushing":
-      return "이동 기록 전송";
-    case "completed":
-      return "여정 완료";
-    case "push_failed":
-      return "전송 재시도 대기";
-    case "awaiting_board":
-      return "탑승 열차 선택";
-  }
+/** How much of the map the panel covers: its height on a phone, its width on a wide screen. */
+function useInset(diagramOpen: boolean) {
+  const dockRef = useRef<HTMLDivElement>(null);
+  const [inset, setInset] = useState<MapInset>({ left: 0, bottom: 0 });
+  useLayoutEffect(() => {
+    const dock = dockRef.current!;
+    const measure = () => {
+      const box = dock.getBoundingClientRect();
+      const stops = dock.querySelector(".ride-stops")?.getBoundingClientRect();
+      setInset(box.width < window.innerWidth
+        ? { left: box.right, bottom: 0 }
+        : { left: stops?.right ?? 0, bottom: box.height });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(dock);
+    return () => observer.disconnect();
+  }, [diagramOpen]);
+  return { dockRef, inset };
 }
 
 export function JourneyApp() {
-  const [routes, setRoutes] = useState<Itinerary[] | null>(null);
-  const [startingNextJourney, setStartingNextJourney] = useState(false);
-  const { snapshot, error, lastUpdatedAt, refresh } = useCurrentJourney();
-  const isIdle = snapshot?.state === "idle";
-  const isStartingNextJourneyFromTerminal = (snapshot?.state === "completed" || snapshot?.state === "push_failed") && startingNextJourney;
-  const showsSearchFlow = isIdle || isStartingNextJourneyFromTerminal;
-  const activeStep = isStartingNextJourneyFromTerminal
-    ? routes ? "경로" : "검색"
-    : stepFor(snapshot, isIdle && routes !== null);
-  const activeLeg = !showsSearchFlow && snapshot !== null ? snapshot.leg : null;
+  const { snapshot, error, retrying, refresh } = useCurrentJourney();
+  const saved = useSavedRoutes();
+  const display = useDisplaySettings();
+  const { view, open, close } = useHashView();
+  const [panelScene, setPanelScene] = useState<MapScene | null>(null);
+  const [tappedTrain, setTappedTrain] = useState<{ id: string; at: number } | null>(null);
+  const [diagramOpen, setDiagramOpen] = useState(false);
+  const [laterId, setLaterId] = useState<number | null>(null);
+  const { dockRef, inset } = useInset(diagramOpen);
+
+  const isLater = snapshot?.state === "push_failed" && snapshot.journey_id === laterId;
+  const isHome = snapshot?.state === "idle" || isLater;
+  const ride = snapshot && snapshot.state !== "idle" ? `${snapshot.journey_id}:${snapshot.leg_idx}` : "";
+  const screen = `${snapshot?.state}:${ride}`;
 
   useEffect(() => {
-    if (snapshot?.state !== "completed" && snapshot?.state !== "push_failed") {
-      setStartingNextJourney(false);
+    setDiagramOpen(false);
+    setTappedTrain(null);
+  }, [screen]);
+  useEffect(() => {
+    if (snapshot && !isLater) {
+      setLaterId(null);
     }
-  }, [snapshot?.state]);
+  }, [snapshot, isLater]);
+  useEffect(() => {
+    if (isHome) {
+      setPanelScene(null);
+    }
+  }, [isHome]);
 
-  const showStationSelection = () => {
-    setRoutes(null);
-    setStartingNextJourney(true);
+  const home = useMemo(() => homeScene(saved.routes ?? []), [saved.routes]);
+  const scene = isHome ? home : panelScene ?? CITY;
+
+  const toggleDiagram = () => setDiagramOpen((shown) => !shown);
+  const onStarted = () => {
+    close();
+    refresh();
+  };
+  const onSaved = (route: SavedRoute) => {
+    if (saved.routes) {
+      saved.setRoutes([...saved.routes, route]);
+    } else {
+      saved.load();
+    }
+    close();
   };
 
-  const title = snapshot === null
-    ? "여정 상태를 확인하고 있어요"
-    : showsSearchFlow
-      ? routes
-        ? "어떤 경로로 이동할까요?"
-        : "어디로 이동하세요?"
-      : snapshot.state === "awaiting_board"
-        ? "탑승할 열차를 선택하세요"
-        : "진행 중인 여정을 복구하고 있어요";
-  const chip = snapshot === null
-    ? "여정 확인"
-    : showsSearchFlow
-      ? routes
-        ? "경로 선택"
-        : "경로 검색"
-      : activeStateLabel(snapshot);
-
   return (
-    <main aria-label="Subway Tracker 이동 화면" className="app-shell">
-      <header className="app-header">
-        <div>
-          <h1>Subway Tracker</h1>
-        </div>
-        <div className="app-header__controls">
-          <span aria-label="서비스 준비됨" className="availability-indicator">
-            <span aria-hidden="true" />
-            준비됨
-          </span>
-          <NotificationSettings />
-        </div>
-      </header>
-
-      <JourneyStepper activeStep={activeStep} />
-
-      <StatusBanner title={showsSearchFlow ? "이동을 시작할 준비가 됐어요." : "저장된 여정 상태를 확인하고 있어요."} tone="success">
-        {showsSearchFlow
-          ? routes
-            ? "원하는 경로를 선택하면 탑승 안내를 시작할게요."
-            : "출발역과 도착역을 정하면 실시간 이동 흐름을 안내해 드릴게요."
-          : "새로고침해도 백엔드의 현재 여정 상태를 기준으로 이어집니다."}
-      </StatusBanner>
-
-      {error ? (
-        <div className="journey-sync-error" role="alert">
-          <p>{error}</p>
-          <Button onClick={refresh} variant="secondary">다시 시도</Button>
-        </div>
-      ) : null}
-
-      <Card
-        aria-labelledby="journey-workflow-title"
-        className="journey-card"
-        style={activeLeg ? ({ "--line-color": getLineColor(activeLeg.line_key) } as CSSProperties) : undefined}
-      >
-        <div className="journey-card__header">
-          <div>
-            <p className="eyebrow">YOUR JOURNEY</p>
-            <h2 id="journey-workflow-title">{title}</h2>
-          </div>
-          <span className="idle-chip">{chip}</span>
-        </div>
-        {activeLeg ? <p className="line-plate">{activeLeg.line_key ?? "노선 정보 없음"}</p> : null}
-
-        {snapshot === null ? (
-          <div className="journey-handoff" role="status">
-            <strong>현재 여정 정보를 기다리고 있어요.</strong>
-            <p>확인이 끝날 때까지 새로운 경로 검색은 시작하지 않습니다.</p>
-          </div>
-        ) : showsSearchFlow ? (
-          routes ? (
-            <RouteList
-              itineraries={routes}
-              onBack={() => setRoutes(null)}
-              onStarted={refresh}
-            />
-          ) : (
-            <JourneySearch onRoutes={setRoutes} />
-          )
-        ) : snapshot.state === "awaiting_board" ? (
-          <TrainPicker journey={snapshot} onJourneyRefresh={refresh} />
-        ) : snapshot.state === "on_train" ? (
-          <LiveJourney journey={snapshot} lastUpdatedAt={lastUpdatedAt} onJourneyRefresh={refresh} />
-        ) : snapshot.state === "completed" ? (
-          <TransferStatus
-            journey={snapshot}
-            onBeginNextJourney={showStationSelection}
-            onJourneyRefresh={refresh}
-          />
-        ) : snapshot.state === "pushing" || snapshot.state === "push_failed" ? (
-          <TransferStatus
-            journey={snapshot}
-            onDeferPush={snapshot.state === "push_failed" ? showStationSelection : undefined}
-            onJourneyRefresh={refresh}
+    <main aria-label="지하철 여정">
+      <div inert={view !== null}>
+        {/* The map is a big download. On a slow connection it would hold up the first answer. */}
+        {snapshot ? (
+          <MapStage
+            inset={inset}
+            mapView={display.mapView}
+            onTrainTap={(id) => setTappedTrain({ id, at: Date.now() })}
+            scene={scene}
+            theme={display.resolvedTheme}
           />
         ) : null}
-      </Card>
+        <button aria-label="설정" className="round-button settings-button" onClick={() => open("settings")} type="button">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M4 8h9M19 8h1M4 16h1M11 16h9" /><circle cx="16" cy="8" r="2.5" /><circle cx="8" cy="16" r="2.5" />
+          </svg>
+        </button>
+        <div className="dock" ref={dockRef}>
+          {error ? (
+            <div className={snapshot ? "panel load-error load-error--over" : "panel load-error"} role="alert">
+              <p>{error}</p>
+              <Button disabled={retrying} onClick={refresh} variant="ghost">
+                {retrying ? "다시 시도 중…" : "다시 시도"}
+              </Button>
+            </div>
+          ) : null}
+          {isHome ? (
+            <HomePanel
+              failed={saved.failed}
+              onRetry={saved.load}
+              onSearch={() => open("search")}
+              onStarted={refresh}
+              routes={saved.routes}
+            />
+          ) : !snapshot ? null : snapshot.state === "awaiting_board" ? (
+            <PickTrainPanel
+              diagramOpen={diagramOpen}
+              journey={snapshot}
+              key={ride}
+              onDiagramToggle={toggleDiagram}
+              onRefresh={refresh}
+              onScene={setPanelScene}
+              tappedTrain={tappedTrain}
+            />
+          ) : snapshot.state === "on_train" ? (
+            <RidePanel
+              diagramOpen={diagramOpen}
+              journey={snapshot}
+              key={ride}
+              onDiagramToggle={toggleDiagram}
+              onRefresh={refresh}
+              onScene={setPanelScene}
+            />
+          ) : (
+            <FinishedPanel
+              journey={snapshot}
+              key={ride}
+              onLater={() => setLaterId(snapshot.journey_id)}
+              onRefresh={refresh}
+              onScene={setPanelScene}
+            />
+          )}
+        </div>
+      </div>
 
-      <section aria-labelledby="experience-title" className="experience-notes">
-        <p className="eyebrow">RIDE WITH CLARITY</p>
-        <h2 id="experience-title">필요한 순간에, 필요한 정보만.</h2>
-        <ul>
-          <li>
-            <span aria-hidden="true" className="note-icon note-icon--navy" />
-            <div>
-              <strong>한눈에 보는 경로</strong>
-              <p>환승과 이동 단계를 차분하게 정리합니다.</p>
-            </div>
-          </li>
-          <li>
-            <span aria-hidden="true" className="note-icon note-icon--green" />
-            <div>
-              <strong>탑승 뒤의 실시간 안내</strong>
-              <p>여정이 시작되면 현재 흐름을 이어서 보여줍니다.</p>
-            </div>
-          </li>
-        </ul>
-      </section>
+      {view === "settings" ? (
+        <SettingsPanel
+          display={display}
+          onAddRoute={() => open("add-route")}
+          onClose={close}
+          onRoutesChange={saved.setRoutes}
+          routes={saved.routes}
+        />
+      ) : view ? (
+        <SearchPanel
+          key={view}
+          mode={view === "search" ? "start" : "save"}
+          onClose={close}
+          onSaved={onSaved}
+          onStarted={onStarted}
+        />
+      ) : null}
     </main>
   );
 }

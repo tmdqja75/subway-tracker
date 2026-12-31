@@ -4,16 +4,20 @@ import logging
 import time
 from datetime import date as Date
 from datetime import time as Time
+from urllib.parse import urlsplit
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, WebSocket
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from .models import (
+    AlarmSettings,
     Itinerary,
     OkResponse,
     RouteHistoryItem,
     RouteHistoryResponse,
+    SavedRoute,
+    SavedRouteName,
     WebPushConfigResponse,
     WebPushSubscriptionDeleteRequest,
     WebPushSubscriptionRequest,
@@ -56,6 +60,19 @@ MAX_JOINED_ROUTES = 10
 
 class StartJourneyRequest(BaseModel):
     itinerary: Itinerary
+
+
+class CreateSavedRouteRequest(BaseModel):
+    name: SavedRouteName
+    itinerary: Itinerary
+
+
+class RenameSavedRouteRequest(BaseModel):
+    name: SavedRouteName
+
+
+class ReorderSavedRoutesRequest(BaseModel):
+    ids: list[int]
 
 
 class CreateFlightRequest(BaseModel):
@@ -126,6 +143,11 @@ async def _search_segment(db, settings, start, end) -> list[Itinerary]:
     return rail
 
 
+def _trip(itinerary: Itinerary) -> tuple:
+    """What makes two itineraries the same trip to a rider: lines and stations."""
+    return tuple((leg.route, leg.start_name, leg.end_name) for leg in itinerary.legs)
+
+
 def _join_segments(segments: list[list[Itinerary]]) -> list[Itinerary]:
     # ponytail: full cross product per fold is ≤10×10; trimming after each
     # fold keeps 3 vias at 300 joins instead of 10^4.
@@ -137,9 +159,7 @@ def _join_segments(segments: list[list[Itinerary]]) -> list[Itinerary]:
         )
         distinct: dict[tuple, Itinerary] = {}
         for it in joined:  # fastest first, so setdefault keeps the fastest
-            distinct.setdefault(
-                tuple((leg.route, leg.start_name, leg.end_name) for leg in it.legs), it
-            )
+            distinct.setdefault(_trip(it), it)
         itineraries = list(distinct.values())[:MAX_JOINED_ROUTES]
     return itineraries
 
@@ -191,8 +211,8 @@ async def routes(request: Request, body: RouteSearchRequest):
     start, end = stops
     itineraries = await _search_segment(db, settings, start, end)
 
-    # A same-route-opposite-direction cache hit is an extra option, never a
-    # replacement for the itineraries above — riders should see both.
+    # A same-route-opposite-direction cache hit adds options, never replaces
+    # the itineraries above; a trip already listed there isn't repeated.
     reverse_key = _route_cache_key(end, start)
     reverse_cached = db.get_cached_route_options(*reverse_key)
     if reverse_cached is not None:
@@ -201,7 +221,9 @@ async def routes(request: Request, body: RouteSearchRequest):
             reverse_key[0], reverse_key[1], reverse_key[2], reverse_key[3],
         )
         db.touch_cached_route_options(*reverse_key)
-        itineraries = [*itineraries, *(reverse_itinerary(it) for it in _without_bus(reverse_cached))]
+        listed = {_trip(it) for it in itineraries}
+        flipped = (reverse_itinerary(it) for it in _without_bus(reverse_cached))
+        itineraries = [*itineraries, *(it for it in flipped if _trip(it) not in listed)]
 
     return [it.model_dump() for it in itineraries]
 
@@ -223,6 +245,51 @@ async def route_history(request: Request):
         return items
 
     return RouteHistoryResponse(most_used=resolve(most_used), recent=resolve(recent))
+
+
+@router.get("/saved-routes", response_model=list[SavedRoute])
+async def list_saved_routes(request: Request):
+    return request.app.state.manager.db.list_saved_routes()
+
+
+@router.post("/saved-routes", response_model=SavedRoute)
+async def add_saved_route(request: Request, body: CreateSavedRouteRequest):
+    return request.app.state.manager.db.add_saved_route(body.name, body.itinerary)
+
+
+@router.put("/saved-routes/order", response_model=list[SavedRoute])
+async def reorder_saved_routes(request: Request, body: ReorderSavedRoutesRequest):
+    db = request.app.state.manager.db
+    if not db.reorder_saved_routes(body.ids):
+        raise HTTPException(409, "saved routes changed; reload the list")
+    return db.list_saved_routes()
+
+
+@router.patch("/saved-routes/{route_id}", response_model=SavedRoute)
+async def rename_saved_route(request: Request, route_id: int, body: RenameSavedRouteRequest):
+    db = request.app.state.manager.db
+    if db.get_saved_route(route_id) is None:
+        raise HTTPException(404, "saved route not found")
+    db.rename_saved_route(route_id, body.name)
+    return db.get_saved_route(route_id)
+
+
+@router.delete("/saved-routes/{route_id}", response_model=OkResponse)
+async def delete_saved_route(request: Request, route_id: int):
+    if not request.app.state.manager.db.delete_saved_route(route_id):
+        raise HTTPException(404, "saved route not found")
+    return OkResponse(ok=True)
+
+
+@router.get("/settings/alarm", response_model=AlarmSettings)
+async def alarm_settings(request: Request):
+    return request.app.state.manager.db.get_alarm_settings()
+
+
+@router.put("/settings/alarm", response_model=AlarmSettings)
+async def save_alarm_settings(request: Request, body: AlarmSettings):
+    request.app.state.manager.db.set_alarm_settings(body)
+    return body
 
 
 @router.get("/notifications/config", response_model=WebPushConfigResponse)
@@ -272,27 +339,59 @@ async def current_journey(request: Request):
     return snap or {"state": "idle"}
 
 
+@router.websocket("/journeys/current/socket")
+async def current_journey_socket(socket: WebSocket):
+    """The same answer once, for a browser whose HTTP/2 connection has died.
+
+    A WebSocket always gets a new connection. Any website can open one, so
+    only the app's own pages are answered.
+    """
+    if urlsplit(socket.headers.get("origin", "")).netloc != socket.headers.get("host"):
+        await socket.close(1008)
+        return
+    await socket.accept()
+    await socket.send_json(socket.app.state.manager.snapshot() or {"state": "idle"})
+    await socket.close()
+
+
+def _earlier_stop(request: Request, name: str, following: str, line_key: str) -> dict:
+    station = request.app.state.stations.find(name, line_key)
+    return {
+        "name": name,
+        "lat": station.lat if station else None,
+        "lon": station.lon if station else None,
+        "track": request.app.state.manager.track_between(line_key, name, following),
+    }
+
+
 @router.get("/journeys/current/arrivals")
 async def arrivals(request: Request):
-    """Closest trains approaching the current leg's boarding station."""
+    """Every train the rider could take on the current leg, and the stops before boarding."""
     manager = request.app.state.manager
     j = manager.active
     if not j:
         raise HTTPException(404, "no active journey")
     leg = j.leg
     if not leg.line_key:
-        return {"covered": False, "trains": [], "already_onboard": [], "context_before": []}
+        return {"covered": False, "trains": [], "already_onboard": [], "before": []}
     log.info("subway api poll line=%s station=%s", leg.line_key, leg.start_name)
     # one snapshot serves all three lists
     snapshot = await _leg_snapshot(manager, ARRIVALS_SNAPSHOT_MAX_AGE)
+    trains = arrivals_from_snapshot(snapshot, leg)
+    # One stop past the farthest train, so a train between stops has track behind it.
+    farthest = max((train.stations_away or 0 for train in trains), default=0)
+    before = boarding_context_from_snapshot(snapshot, leg, max(farthest + 1, 3))
     return {
         "covered": True,
-        "trains": [train.model_dump() for train in arrivals_from_snapshot(snapshot, leg)],
+        "trains": [train.model_dump() for train in trains],
         "already_onboard": [
             train.model_dump()
             for train in onboard_candidates_from_snapshot(snapshot, leg, now=time.time())
         ],
-        "context_before": boarding_context_from_snapshot(snapshot, leg),
+        "before": [
+            _earlier_stop(request, name, following, leg.line_key)
+            for name, following in zip(before, [*before[1:], leg.start_name])
+        ],
     }
 
 
@@ -380,6 +479,15 @@ async def commit_timeline(request: Request):
     except ReittiError as e:
         raise HTTPException(502, str(e))
     return {"ok": True}
+
+
+@router.post("/journeys/current/dismiss", response_model=OkResponse)
+async def dismiss(request: Request):
+    try:
+        request.app.state.manager.dismiss()
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    return OkResponse(ok=True)
 
 
 @router.post("/debug/journeys/{journey_id}/retry-push")

@@ -88,6 +88,24 @@ export function getLineColor(lineKey: string | null | undefined): string {
   return LINE_COLORS[normalizeLineLabel(lineKey)] ?? LINE_COLOR_FALLBACK;
 }
 
+function luminance(color: string): number {
+  const [r, g, b] = [1, 3, 5].map((start) => {
+    const channel = parseInt(color.slice(start, start + 2), 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** White like the real signs, or ink where white would be hard to read. */
+export function textOnLine(color: string): "#FFFFFF" | "#14263B" {
+  return 1.05 / (luminance(color) + 0.05) >= 2.7 ? "#FFFFFF" : "#14263B";
+}
+
+/** Whole name for a wide badge: "2호선" -> "2", "수인분당선" -> "수인분당", "KTX산천:용산-서울" -> "KTX산천". */
+export function lineLabel(line: string): string {
+  return normalizeLineLabel(line.split(":")[0]).replace(/호?선$/, "");
+}
+
 /** Short badge text: "2호선" -> "2", "GTX-A" -> "GTX", others -> first two characters. */
 export function shortLineLabel(lineKey: string | null | undefined): string {
   if (!lineKey) {

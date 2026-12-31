@@ -1,359 +1,227 @@
+import type { Page, Route } from "@playwright/test";
+
 import type {
   ActiveJourneySnapshot,
+  AlarmSettings,
   ArrivingTrain,
   CurrentJourneyResponse,
   Itinerary,
-  RouteHistoryResponse,
+  OnboardTrain,
+  SavedRoute,
   Station,
+  SubwayLeg,
 } from "../lib/types";
-import type { Page, Route } from "@playwright/test";
 
-export const originStation: Station = {
-  station_id: "0222",
-  name: "강남",
-  line: "2호선",
-  lat: 37.4979,
-  lon: 127.0276,
-};
+const line4 = [
+  ["상계", 37.6609, 127.0731], ["노원", 37.6563, 127.0633], ["창동", 37.6531, 127.0475], ["쌍문", 37.6486, 127.0347],
+  ["수유", 37.638, 127.0257], ["미아", 37.6266, 127.026], ["미아사거리", 37.6132, 127.0301], ["길음", 37.6035, 127.025],
+  ["성신여대입구", 37.5927, 127.0163], ["한성대입구", 37.5884, 127.006], ["혜화", 37.5822, 127.0019],
+  ["동대문", 37.5709, 127.0091], ["동대문역사문화공원", 37.5651, 127.0079],
+] as const;
 
-export const destinationStation: Station = {
-  station_id: "0214",
-  name: "홍대입구",
-  line: "2호선",
-  lat: 37.5571,
-  lon: 126.9245,
-};
+function leg(line_key: string | null, stops: readonly (readonly [string, number, number])[], section_time: number): SubwayLeg {
+  return {
+    route: line_key ?? "의정부경전철",
+    line_key,
+    mode: "SUBWAY",
+    section_time,
+    start_name: stops[0][0],
+    end_name: stops.at(-1)![0],
+    stations: stops.map(([name, lat, lon], index) => ({ index, name, lat, lon })),
+    shape: stops.map(([, lat, lon]) => [lat, lon]),
+    transfer_walk_shape: [],
+    transfer_walk_time: 0,
+  };
+}
 
-const legStations = [
-  { index: 0, name: "강남", lat: 37.4979, lon: 127.0276 },
-  { index: 1, name: "역삼", lat: 37.5006, lon: 127.0364 },
-];
+function route(legs: SubwayLeg[], total_time: number): Itinerary {
+  return {
+    total_time, transfer_count: legs.length - 1, total_walk_time: 120, fare: 1_400, is_reversed: false, summary: [], legs,
+  };
+}
 
-const completedTrip = {
-  legs: [
-    {
-      route: "수도권2호선",
-      start: "강남",
-      end: "홍대입구",
-      stations: legStations,
-      shape: [],
-      transfer_walk_shape: [],
-    },
-  ],
-};
+/** 상계 to 동대문역사문화공원 on line 4. */
+export const direct = route([leg("4호선", line4, 1_560)], 1_560);
 
-const stationSearchResults: Record<string, Station[]> = {
-  "강남": [originStation],
-  "홍대": [destinationStation],
-};
+/** 상계 to 선릉 with two transfers. */
+export const commute = route([
+  ...direct.legs,
+  leg("2호선", [["동대문역사문화공원", 37.5651, 127.0079], ["신당", 37.5657, 127.0195], ["왕십리", 37.5612, 127.0371]], 420),
+  leg("수인분당선", [["왕십리", 37.5612, 127.0371], ["서울숲", 37.5437, 127.0446], ["압구정로데오", 37.5274, 127.0405], ["선릉", 37.5045, 127.0489]], 720),
+], 3_100);
 
-export const routeHistory: RouteHistoryResponse = {
-  most_used: [{ start: originStation, end: destinationStation }],
-  recent: [{ start: destinationStation, end: originStation }],
-};
+/** A line with no live train data. */
+export const uncovered = route([
+  leg(null, [["회룡", 37.7249, 127.0469], ["범골", 37.7287, 127.0436], ["경전철의정부", 37.7372, 127.0433]], 360),
+], 360);
 
-const transparentPng = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADElEQVR42mNk+M/wHwAF/gL+0HhdnQAAAABJRU5ErkJggg==",
-  "base64",
-);
+/** Long names side by side, the hardest case for the sign. */
+export const longNames = route([
+  leg("2호선", [
+    ["국립중앙박물관이촌", 37.55, 127], ["디지털미디어시티", 37.56, 127.01], ["동대문역사문화공원", 37.565, 127.02],
+    ["신내역경춘선환승", 37.57, 127.03], ["선릉", 37.58, 127.04],
+  ], 900),
+], 900);
 
-export const itineraries: Itinerary[] = [
-  {
-    total_time: 1_500,
-    transfer_count: 0,
-    total_walk_time: 120,
-    fare: 1_400,
-    is_reversed: false,
-    summary: ["강남에서 2호선 탑승", "홍대입구 하차"],
-    legs: [
-      {
-        route: "수도권2호선",
-        line_key: "2",
-        mode: "SUBWAY",
-        section_time: 1_380,
-        start_name: "강남",
-        end_name: "홍대입구",
-        stations: legStations,
-        shape: [],
-        transfer_walk_shape: [],
-        transfer_walk_time: 120,
-      },
-    ],
-  },
-  {
-    total_time: 1_680,
-    transfer_count: 1,
-    total_walk_time: 300,
-    fare: 1_400,
-    is_reversed: false,
-    summary: ["강남에서 9호선 탑승", "환승 후 홍대입구 하차"],
-    legs: [
-      {
-        route: "수도권9호선",
-        line_key: "9",
-        mode: "SUBWAY",
-        section_time: 1_380,
-        start_name: "강남",
-        end_name: "홍대입구",
-        stations: legStations,
-        shape: [],
-        transfer_walk_shape: [],
-        transfer_walk_time: 300,
-      },
-    ],
-  },
-];
+export const saved = (name: string, itinerary: Itinerary, id = 1): SavedRoute => ({ id, name, itinerary });
 
-function baseJourney() {
+type State = ActiveJourneySnapshot["state"];
+const sent = { sent_points: 5, total_points: 5, remaining_points: 0, progress_percent: 100 };
+
+export function journey(itinerary: Itinerary, state: State, change: Partial<ActiveJourneySnapshot> = {}): ActiveJourneySnapshot {
+  const legs = itinerary.legs.map(({ start_name, end_name, ...rest }) => ({ ...rest, start: start_name, end: end_name }));
   return {
     journey_id: 42,
+    state,
     leg_idx: 0,
-    leg_count: 1,
-    leg: {
-      route: "수도권2호선",
-      line_key: "2",
-      start: "강남",
-      end: "홍대입구",
-      covered: true,
-      stations: legStations,
-      shape: [],
-      transfer_walk_shape: [],
-      transfer_walk_time: 0,
-    },
-    summary: itineraries[0].summary,
+    leg_count: legs.length,
+    leg: { ...legs[0], covered: legs[0].line_key !== null },
+    summary: [],
     train: null,
     tracking_mode: null,
     history_estimated: false,
-    point_count: 0,
+    ended_early: false,
+    merged: false,
+    point_count: 12,
     error: null,
-    trip: completedTrip,
-  };
+    trip: { legs },
+    transfer: state === "completed" ? sent : state === "pushing" ? { ...sent, progress_percent: 40 } : state === "push_failed" ? {
+      ...sent, progress_percent: 60, reason: "network", message: "전송 중 네트워크 오류가 발생했어요.",
+      detail: "upstream timed out", can_retry: true,
+    } : null,
+    ...change,
+  } as ActiveJourneySnapshot;
 }
 
-export function awaitingBoardJourney(): Extract<ActiveJourneySnapshot, { state: "awaiting_board" }> {
-  return { ...baseJourney(), state: "awaiting_board", transfer: null };
+/** Riding, with the train just past stop `at`. */
+export function riding(itinerary: Itinerary, at: number): ActiveJourneySnapshot {
+  const { lat, lon, name } = itinerary.legs[0].stations[at];
+  return journey(itinerary, "on_train", {
+    tracking_mode: "realtime",
+    train: { train_no: "4102", station_name: name, station_index: at, status: "departed", lat, lon, updated_at: 0 },
+  });
 }
 
-export function timerAwaitingBoardJourney(): Extract<ActiveJourneySnapshot, { state: "awaiting_board" }> {
-  return {
-    ...baseJourney(),
-    state: "awaiting_board",
-    leg: { ...baseJourney().leg, route: "공항철도", line_key: null, covered: false },
-    transfer: null,
-  };
-}
+const coming = (train_no: string, terminus: string, stations_away: number, status: ArrivingTrain["status"]): ArrivingTrain => ({
+  train_no, terminus, stations_away, status, line_name: "4호선", direction_label: "", eta_seconds: 0, arrival_msg: "",
+  stations_away_estimated: false, matches_direction: true, is_express: false,
+});
+const ahead = (train_no: string, terminus: string, station_index: number, status: OnboardTrain["status"]): OnboardTrain => ({
+  train_no, terminus, station_index, status, line_name: "4호선", direction_label: "", station_name: line4[station_index][0],
+  observed_at: 0, matches_direction: true, is_express: false,
+});
 
-export function activeOnTrainJourney(
-  mode: "realtime" | "timer" = "realtime",
-): Extract<ActiveJourneySnapshot, { state: "on_train" }> {
-  return {
-    ...baseJourney(),
-    state: "on_train",
-    tracking_mode: mode,
-    train: mode === "realtime"
-      ? {
-          train_no: "2207",
-          station_name: "역삼",
-          station_index: 1,
-          status: "운행 중",
-          lat: 37.5006,
-          lon: 127.0364,
-          updated_at: 1_783_000_000,
-        }
-      : null,
-    point_count: mode === "realtime" ? 12 : 4,
-    transfer: null,
-  };
-}
-
-export function pushingJourney(): Extract<ActiveJourneySnapshot, { state: "pushing" }> {
-  return {
-    ...baseJourney(),
-    state: "pushing",
-    transfer: { sent_points: 2, total_points: 5, remaining_points: 3, progress_percent: 40 },
-  };
-}
-
-export function completedJourney(): Extract<ActiveJourneySnapshot, { state: "completed" }> {
-  return {
-    ...baseJourney(),
-    state: "completed",
-    transfer: { sent_points: 5, total_points: 5, remaining_points: 0, progress_percent: 100 },
-  };
-}
-
-export function pushFailedJourney(): Extract<ActiveJourneySnapshot, { state: "push_failed" }> {
-  return {
-    ...baseJourney(),
-    state: "push_failed",
-    error: "upstream timed out",
-    transfer: {
-      sent_points: 3,
-      total_points: 5,
-      remaining_points: 2,
-      progress_percent: 60,
-      reason: "network",
-      message: "전송 중 네트워크 오류가 발생했어요.",
-      detail: "upstream timed out",
-      can_retry: true,
-    },
-  };
-}
-
-const arrivals: ArrivingTrain[] = [
-  {
-    train_no: "2207",
-    line_name: "2호선",
-    terminus: "성수",
-    direction_label: "성수행 - 구의방면",
-    eta_seconds: 40,
-    arrival_msg: "곧 도착",
-    status: "approaching",
-    stations_away: 0,
-    stations_away_estimated: false,
-    matches_direction: true,
-    is_express: false,
-  },
-  {
-    train_no: "2208",
-    line_name: "2호선",
-    terminus: "신도림",
-    direction_label: "신도림행 - 반대 방향",
-    eta_seconds: 70,
-    arrival_msg: "1분 후 도착",
-    status: "approaching",
-    stations_away: 1,
-    stations_away_estimated: false,
-    matches_direction: false,
-    is_express: false,
-  },
+export const trains = {
+  coming: [coming("4101", "오이도", 0, "approaching"), coming("4102", "사당", 2, "arrived")],
+  ahead: [ahead("4103", "사당", 2, "departed"), ahead("4104", "오이도", 6, "arrived")],
+};
+const before = [
+  { name: "오남", lat: 37.7056, lon: 127.193 },
+  { name: "별내별가람", lat: 37.6681, lon: 127.1166 },
+  { name: "불암산", lat: 37.6701, lon: 127.0792 },
 ];
 
-export type MockApiState = {
-  arrivalsRequests: number;
-  boardRequests: Array<{ train_no: string | null; retroactive: boolean }>;
-  current: CurrentJourneyResponse;
-  fulfilledOpenStreetMapTileRequests: Array<{ hostname: string; method: string; url: string }>;
-  itineraries: Itinerary[];
-  retryMethods: string[];
-  retryPayloads: Array<string | null>;
-  retryRequests: number;
-  routeHistoryRequests: number;
-  routeRequests: unknown[];
-  stationSearchRequests: Array<{ method: string; q: string }>;
-  startRequests: unknown[];
+const station = (station_id: string, name: string, line: string): Station => ({ station_id, name, line, lat: 0, lon: 0 });
+export const stations = {
+  sanggye: station("0410", "상계", "4호선"),
+  wangsimni: station("0208", "왕십리", "2호선"),
+  seolleung: station("0220", "선릉", "2호선"),
 };
 
-export function createMockApiState({ current }: { current: CurrentJourneyResponse }): MockApiState {
+export interface MockApi {
+  current: CurrentJourneyResponse;
+  saved: SavedRoute[];
+  results: Itinerary[];
+  alarm: AlarmSettings;
+  /** Status of the map style request. */
+  mapStatus: number;
+  sent: Array<{ call: string; body: unknown }>;
+  outside: string[];
+}
+
+export function mockApi(change: Partial<MockApi> = {}): MockApi {
   return {
-    arrivalsRequests: 0,
-    boardRequests: [],
-    current,
-    fulfilledOpenStreetMapTileRequests: [],
-    itineraries,
-    retryMethods: [],
-    retryPayloads: [],
-    retryRequests: 0,
-    routeHistoryRequests: 0,
-    routeRequests: [],
-    stationSearchRequests: [],
-    startRequests: [],
+    current: { state: "idle" },
+    saved: [saved("출근", direct)],
+    results: [commute, direct],
+    alarm: { stops_before: 1, include_transfers: true },
+    mapStatus: 200,
+    sent: [],
+    outside: [],
+    ...change,
   };
 }
 
-async function json(route: Route, body: unknown) {
-  await route.fulfill({ contentType: "application/json", body: JSON.stringify(body), status: 200 });
-}
+const MAP_STYLE = { version: 8, sources: {}, layers: [{ id: "background", type: "background" }] };
 
-/** Mocks the production /api contract and isolates map image requests for deterministic browser tests. */
-export async function installMockBackend(page: Page, state: MockApiState) {
-  const fulfillOpenStreetMapTile = async (route: Route) => {
-    const request = route.request();
-    const url = new URL(request.url());
-    await route.fulfill({
-      body: transparentPng,
-      contentType: "image/png",
-      headers: { "cache-control": "no-store" },
-      status: 200,
-    });
-    state.fulfilledOpenStreetMapTileRequests.push({
-      hostname: url.hostname,
-      method: request.method(),
-      url: request.url(),
-    });
-  };
+/** Plays the server and the map host. Any other outside request is blocked and reported. */
+export async function serve(page: Page, api: MockApi) {
+  const reply = (route: Route, body: unknown, status = 200) =>
+    route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
-  await page.route("https://*.tile.openstreetmap.org/**", fulfillOpenStreetMapTile);
-  await page.route("https://tile.openstreetmap.org/**", fulfillOpenStreetMapTile);
-
-  await page.route("**/api/**", async (route) => {
-    const request = route.request();
-    const url = new URL(request.url());
-    const { pathname } = url;
-
-    if (request.method() === "GET" && pathname === "/api/journeys/current") {
-      await json(route, state.current);
-      return;
+  await page.route((url) => url.hostname !== "127.0.0.1", (route) => {
+    const url = route.request().url();
+    if (url.startsWith("https://tiles.openfreemap.org/")) {
+      return reply(route, MAP_STYLE, api.mapStatus);
     }
-    if (request.method() === "GET" && pathname === "/api/stations/search") {
-      const query = url.searchParams.get("q") ?? "";
-      state.stationSearchRequests.push({ method: request.method(), q: query });
-      const results = stationSearchResults[query];
-      if (!results) {
-        await route.fulfill({
-          contentType: "application/json",
-          body: JSON.stringify({ detail: `Unexpected station search query: ${query}` }),
-          status: 400,
-        });
-        return;
-      }
-      await json(route, results);
-      return;
+    if (/^(blob|data):/.test(url)) {
+      return route.continue();
     }
-    if (request.method() === "GET" && pathname === "/api/routes/history") {
-      state.routeHistoryRequests += 1;
-      await json(route, routeHistory);
-      return;
-    }
-    if (request.method() === "POST" && pathname === "/api/routes") {
-      state.routeRequests.push(request.postDataJSON());
-      await json(route, state.itineraries);
-      return;
-    }
-    if (request.method() === "POST" && pathname === "/api/journeys") {
-      state.startRequests.push(request.postDataJSON());
-      state.current = awaitingBoardJourney();
-      await json(route, { journey_id: 42, state: "awaiting_board" });
-      return;
-    }
-    if (request.method() === "GET" && pathname === "/api/journeys/current/arrivals") {
-      state.arrivalsRequests += 1;
-      await json(route, { covered: true, trains: arrivals, already_onboard: [], context_before: ["교대"] });
-      return;
-    }
-    if (request.method() === "POST" && pathname === "/api/journeys/current/board") {
-      state.boardRequests.push(request.postDataJSON());
-      state.current = activeOnTrainJourney(state.current.state === "awaiting_board" && !state.current.leg.covered ? "timer" : "realtime");
-      await json(route, { ok: true });
-      return;
-    }
-    if (request.method() === "POST" && pathname === "/api/journeys/current/retry-push") {
-      state.retryRequests += 1;
-      state.retryMethods.push(request.method());
-      state.retryPayloads.push(request.postData());
-      state.current = completedJourney();
-      await json(route, { ok: true });
-      return;
-    }
-    if (request.method() === "GET" && pathname === "/api/journeys/current/points") {
-      await json(route, []);
-      return;
-    }
-
-    await route.fulfill({
-      contentType: "application/json",
-      body: JSON.stringify({ detail: `Unhandled mocked endpoint: ${request.method()} ${pathname}` }),
-      status: 500,
-    });
+    api.outside.push(url);
+    return route.abort();
   });
+
+  await page.route("**/api/**", (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const call = `${request.method()} ${url.pathname.slice("/api".length)}`;
+    const body = request.postDataJSON();
+    if (request.method() !== "GET") {
+      api.sent.push({ call, body });
+    }
+    const ok = (next?: CurrentJourneyResponse) => {
+      api.current = next ?? api.current;
+      return reply(route, { ok: true });
+    };
+    const trip = () => (api.current as ActiveJourneySnapshot);
+    const change = (state: State, more: Partial<ActiveJourneySnapshot> = {}) =>
+      ({ ...trip(), ...pick(state), ...more, state }) as ActiveJourneySnapshot;
+
+    switch (call) {
+      case "GET /journeys/current": return reply(route, api.current);
+      case "GET /saved-routes": return reply(route, api.saved);
+      case "POST /saved-routes": {
+        const added = saved(body.name, body.itinerary, api.saved.length + 1);
+        api.saved.push(added);
+        return reply(route, added);
+      }
+      case "GET /settings/alarm": return reply(route, api.alarm);
+      case "PUT /settings/alarm": return reply(route, (api.alarm = body));
+      case "GET /notifications/config": return reply(route, { enabled: false, public_key: null });
+      case "GET /routes/history":
+        return reply(route, { most_used: [], recent: [{ start: stations.sanggye, end: stations.seolleung }] });
+      case "GET /stations/search":
+        return reply(route, Object.values(stations).filter((found) => found.name.startsWith(url.searchParams.get("q")!)));
+      case "POST /routes": return reply(route, api.results);
+      case "POST /journeys":
+        api.current = journey(body.itinerary, "awaiting_board");
+        return reply(route, { journey_id: 42, state: "awaiting_board" });
+      case "GET /journeys/current/arrivals":
+        return reply(route, { covered: true, trains: trains.coming, already_onboard: trains.ahead, before });
+      case "POST /journeys/current/board":
+        return ok(body.train_no
+          ? change("on_train", { tracking_mode: "realtime", train: riding(direct, 0).train })
+          : change("on_train", { tracking_mode: "timer" }));
+      case "POST /journeys/current/alight":
+      case "POST /journeys/current/retry-push": return ok(change("completed", { train: null }));
+      case "POST /journeys/current/commit-timeline": return ok(change("completed", { merged: true }));
+      case "POST /journeys/current/dismiss": return ok({ state: "idle" });
+      default: return reply(route, { detail: `Unhandled mocked endpoint: ${call}` }, 500);
+    }
+  });
+}
+
+/** The delivery part of a journey in `state`. */
+function pick(state: State): Pick<ActiveJourneySnapshot, "transfer"> {
+  return { transfer: journey(direct, state).transfer };
 }

@@ -2,17 +2,25 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   ApiError,
+  addSavedRoute,
   alightCurrentJourney,
   boardCurrentJourney,
   cancelCurrentJourney,
+  deleteSavedRoute,
+  dismissCurrentJourney,
+  getAlarmSettings,
   getCurrentArrivals,
   getCurrentJourney,
   getCurrentJourneyPoints,
   getNotificationConfig,
   getNotificationSubscriptionStatus,
   getRouteHistory,
+  getSavedRoutes,
   markCurrentJourneyMissed,
+  orderSavedRoutes,
+  putAlarmSettings,
   registerNotificationSubscription,
+  renameSavedRoute,
   retryCurrentJourneyPush,
   searchRoutes,
   searchStations,
@@ -353,5 +361,74 @@ describe("rider API client", () => {
 
   it("exports ApiError as the safe client error type", () => {
     expect(new ApiError("failure", 500)).toBeInstanceOf(Error);
+  });
+
+  it.each<[string, () => Promise<unknown>, string, string, unknown]>([
+    ["lists saved routes", () => getSavedRoutes(), "GET", "/api/saved-routes", undefined],
+    ["adds one", () => addSavedRoute("출근", itinerary), "POST", "/api/saved-routes", { name: "출근", itinerary }],
+    ["renames one", () => renameSavedRoute(3, "회사"), "PATCH", "/api/saved-routes/3", { name: "회사" }],
+    ["orders them", () => orderSavedRoutes([2, 1]), "PUT", "/api/saved-routes/order", { ids: [2, 1] }],
+    ["deletes one", () => deleteSavedRoute(3), "DELETE", "/api/saved-routes/3", undefined],
+    ["reads the alarm", () => getAlarmSettings(), "GET", "/api/settings/alarm", undefined],
+    [
+      "saves the alarm",
+      () => putAlarmSettings({ stops_before: 2, include_transfers: false }),
+      "PUT",
+      "/api/settings/alarm",
+      { stops_before: 2, include_transfers: false },
+    ],
+    ["dismisses a finished ride", () => dismissCurrentJourney(), "POST", "/api/journeys/current/dismiss", undefined],
+  ])("%s", async (_name, call, method, path, body) => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await call();
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect([url, init.method]).toEqual([path, method]);
+    expect(init.body === undefined ? undefined : JSON.parse(init.body)).toEqual(body);
+  });
+});
+
+describe("getCurrentJourney on a dead connection", () => {
+  const sockets: FakeSocket[] = [];
+  class FakeSocket {
+    onmessage: ((event: { data: string }) => void) | null = null;
+    close = vi.fn();
+    constructor(public url: string) { sockets.push(this); }
+  }
+  const setUp = (fetchMock: typeof fetch) => {
+    vi.useFakeTimers();
+    sockets.length = 0;
+    vi.stubGlobal("WebSocket", FakeSocket);
+    vi.stubGlobal("fetch", fetchMock);
+  };
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("takes the answer from a socket when the request hangs, and lets the request run on", async () => {
+    let signal: AbortSignal | undefined;
+    setUp((_url, init) => { signal = init!.signal!; return new Promise(() => {}); });
+    const answer = getCurrentJourney(new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(1_499);
+    expect(sockets).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sockets.map(({ url }) => url)).toEqual([
+      `${window.location.origin.replace("http", "ws")}/api/journeys/current/socket`,
+    ]);
+    sockets[0].onmessage!({ data: '{"state":"idle"}' });
+    await expect(answer).resolves.toEqual({ state: "idle" });
+    expect(sockets[0].close).toHaveBeenCalled();
+    expect(signal!.aborted).toBe(false);
+  });
+
+  it("opens no socket after a quick answer or a cancelled request", async () => {
+    setUp(async () => new Response('{"state":"idle"}'));
+    await expect(getCurrentJourney()).resolves.toEqual({ state: "idle" });
+    vi.stubGlobal("fetch", () => new Promise(() => {}));
+    const controller = new AbortController();
+    void getCurrentJourney(controller.signal);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(sockets).toHaveLength(0);
   });
 });

@@ -1,4 +1,5 @@
 import type {
+  AlarmSettings,
   BoardJourneyRequest,
   CurrentArrivalsResponse,
   CurrentJourneyResponse,
@@ -7,6 +8,7 @@ import type {
   OkResponse,
   RouteHistoryResponse,
   RouteSearchRequest,
+  SavedRoute,
   StartJourneyRequest,
   Station,
   TrackPoint,
@@ -31,7 +33,7 @@ export class ApiError extends Error {
 }
 
 interface RequestOptions {
-  method: "GET" | "POST" | "DELETE";
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   signal?: AbortSignal;
 }
@@ -116,6 +118,42 @@ export function getRouteHistory(signal?: AbortSignal): Promise<RouteHistoryRespo
   return requestJson<RouteHistoryResponse>("/api/routes/history", { method: "GET", signal });
 }
 
+export function getSavedRoutes(signal?: AbortSignal): Promise<SavedRoute[]> {
+  return requestJson<SavedRoute[]>("/api/saved-routes", { method: "GET", signal });
+}
+
+export function addSavedRoute(
+  name: string,
+  itinerary: Itinerary,
+  signal?: AbortSignal,
+): Promise<SavedRoute> {
+  return requestJson<SavedRoute>("/api/saved-routes", {
+    method: "POST",
+    body: { name, itinerary },
+    signal,
+  });
+}
+
+export function renameSavedRoute(id: number, name: string, signal?: AbortSignal): Promise<SavedRoute> {
+  return requestJson<SavedRoute>(`/api/saved-routes/${id}`, { method: "PATCH", body: { name }, signal });
+}
+
+export function orderSavedRoutes(ids: number[], signal?: AbortSignal): Promise<SavedRoute[]> {
+  return requestJson<SavedRoute[]>("/api/saved-routes/order", { method: "PUT", body: { ids }, signal });
+}
+
+export function deleteSavedRoute(id: number, signal?: AbortSignal): Promise<OkResponse> {
+  return requestJson<OkResponse>(`/api/saved-routes/${id}`, { method: "DELETE", signal });
+}
+
+export function getAlarmSettings(signal?: AbortSignal): Promise<AlarmSettings> {
+  return requestJson<AlarmSettings>("/api/settings/alarm", { method: "GET", signal });
+}
+
+export function putAlarmSettings(settings: AlarmSettings, signal?: AbortSignal): Promise<AlarmSettings> {
+  return requestJson<AlarmSettings>("/api/settings/alarm", { method: "PUT", body: settings, signal });
+}
+
 export function getNotificationConfig(signal?: AbortSignal): Promise<WebPushConfigResponse> {
   return requestJson<WebPushConfigResponse>("/api/notifications/config", { method: "GET", signal });
 }
@@ -159,8 +197,34 @@ export function startJourney(
   });
 }
 
+const SOCKET_DELAY_MS = 1_500;
+
+/**
+ * After the app was in the background its HTTP/2 connection is often dead, and
+ * WebKit keeps requests on it for about 13 s. A WebSocket always gets a new
+ * connection, so a slow request is also asked that way. The request itself runs
+ * on: waiting is what makes WebKit replace the dead connection for later ones.
+ */
 export function getCurrentJourney(signal?: AbortSignal): Promise<CurrentJourneyResponse> {
-  return requestJson<CurrentJourneyResponse>("/api/journeys/current", { method: "GET", signal });
+  return new Promise((resolve, reject) => {
+    let socket: WebSocket | undefined;
+    const timer = setTimeout(() => {
+      socket = new WebSocket(`${location.origin.replace(/^http/, "ws")}/api/journeys/current/socket`);
+      socket.onmessage = ({ data }: MessageEvent<string>) => {
+        stop();
+        resolve(JSON.parse(data));
+      };
+    }, SOCKET_DELAY_MS);
+    const stop = () => {
+      clearTimeout(timer);
+      socket?.close();
+      signal?.removeEventListener("abort", stop);
+    };
+    signal?.addEventListener("abort", stop);
+    requestJson<CurrentJourneyResponse>("/api/journeys/current", { method: "GET", signal })
+      .finally(stop)
+      .then(resolve, reject);
+  });
 }
 
 export function getCurrentArrivals(signal?: AbortSignal): Promise<CurrentArrivalsResponse> {
@@ -210,6 +274,10 @@ export function commitCurrentJourneyTimeline(signal?: AbortSignal): Promise<OkRe
     method: "POST",
     signal,
   });
+}
+
+export function dismissCurrentJourney(signal?: AbortSignal): Promise<OkResponse> {
+  return requestJson<OkResponse>("/api/journeys/current/dismiss", { method: "POST", signal });
 }
 
 export function getCurrentJourneyPoints(signal?: AbortSignal): Promise<TrackPoint[]> {

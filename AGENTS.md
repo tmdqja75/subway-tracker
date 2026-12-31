@@ -56,11 +56,15 @@ app/
   flights.py   flight track logging: AeroAPI track -> Reitti `flight` device -> stitch
   config.py    pydantic-settings, reads .env
 frontend/      Next.js App Router static-export workspace (rider UI)
-  app/         application shell, global styles, page
-  components/  search, boarding, tracking, transfer, and map UI
-  hooks/       authoritative current-journey polling
-  lib/         typed API client and shared frontend types
-  e2e/         mocked browser rider workflows
+  app/         layout, page, tokens.css (colors, line colors, fonts), global and panel styles
+  components/  journey-app.tsx (the shell: one map, one panel at a time)
+    map/       MapStage (React boundary), engine.ts (MapLibre + three.js), train model, palette
+    panels/    home, search, pick-train, ride, finished, settings
+    ui/        station sign, line diagram, sheets, buttons, switches
+  hooks/       authoritative current-journey polling, action lock, display settings
+  lib/         typed API client, shared types, map-scene.ts, trains.ts, geometry.ts
+  public/fonts/  Seoul Namsan, git-ignored; see its LICENSE.md
+  e2e/         mocked browser rider workflows, run against the exported build
 static/        debug.html/debug.js/debug.css diagnostic map+timeline view only
 tests/         pytest, respx for HTTP mocks, one file per app/ module roughly
   test_static_delivery.py  production API-before-static-mount regression test
@@ -74,16 +78,21 @@ FastAPI remains authoritative for persisted journeys, tracking, transfers,
 retry state, and every `/api/*` contract. React owns only transient UI state.
 `useCurrentJourney` is the sole source for an active journey after reload;
 never introduce a second persisted journey state in the frontend.
+It makes three tries of up to 8 s before showing an error, and keeps retrying
+while one is up. The HTTP/2 connection from before the app was hidden is often
+dead, and WebKit keeps requests on it for about 13 s, so after 1.5 s
+`getCurrentJourney` also asks `/api/journeys/current/socket`: a WebSocket
+always gets a new connection. That route answers only the app's own origin.
+Nothing big may load before the first answer: the map waits for it, and the
+fonts are cut down (see `frontend/public/fonts/LICENSE.md`).
 
-The completed dashboard's **"새 여정 시작하기"** action and a failed-transfer
-dashboard's **"데이터 나중에 다시 보내기"** action are narrow presentation
-exceptions: either may locally reveal the initial station search while the
-authoritative snapshot remains `completed` or `push_failed`. The latter does
-not retry or discard retained points; reload returns to the durable failed
-transfer. Clear this mode only when the server reports another state, and do
-not fabricate an idle snapshot. The eventual route start still uses
-`POST /api/journeys`; because the manager supports only one active journey, a
-new route cancels a prior `push_failed` journey.
+**완료** calls `POST /api/journeys/current/dismiss`, which clears a `completed`
+journey from the manager and keeps its row. **나중에** on a failed transfer is
+the only local presentation exception: `journey-app.tsx` hides that journey id
+while the server still reports `push_failed`, and a reload or another state
+brings the server's view back. It neither retries nor discards points. Do not
+fabricate an idle snapshot. A new route still uses `POST /api/journeys` and
+cancels a prior `push_failed` journey.
 
 The static debug page is a separate diagnostic surface. Its Reitti resend
 button is enabled for every `push_failed` or `cancelled` journey returned by
@@ -104,6 +113,8 @@ Production Compose binds the app to `127.0.0.1:8081`. On this host, Tailscale
 Serve owns the tailnet HTTPS listener on port 8081 and proxies it to that
 loopback target; do not change the Compose binding to all interfaces, which
 prevents OrbStack from publishing the port after Tailscale has claimed it.
+Keep Serve in `--https` mode: with `--tls-terminated-tcp`, the iPhone showed a
+"connection is not secure" page on every launch.
 
 Browser and install branding use Next's App Router metadata-file conventions:
 `frontend/app/icon.png` is the square favicon/manifest icon,
@@ -113,7 +124,7 @@ square and update the manifest dimensions if either icon size changes.
 
 ## Web Push destination notifications
 
-The persistent **알림 설정** control feature-detects browser APIs and registers
+The **알림 받기** row in 설정 feature-detects browser APIs and registers
 root `/service-worker.js`; it must request permission only after a direct user
 tap. The browser may receive the VAPID public key, but never the private key or
 subscription endpoint/encryption keys. The Service Worker must focus an
@@ -129,10 +140,14 @@ rotation or lost browser storage requires re-enabling on each affected device.
 
 FastAPI owns eligibility and atomically claims `(journey_id, leg_idx)` before
 non-blocking delivery, snapshotting subscriptions and preserving retry state
-across restart. Alert only `mode == "SUBWAY"` legs with at least two stations:
-realtime `departed` indexes the station just left, local `between` indexes the
-next station, and timer `estimated` indexes the active segment start. Include
-transfer subway legs; exclude bus/train/ferry. Evaluate the immediate observed
+across restart. `alarm_due` decides: only `mode == "SUBWAY"` legs with at least
+two stations, once the train has left the stop `stops_before` short of the end
+(capped at the leg's first stop). Realtime `departed` indexes the station just
+left, local `between` the next station, timer `estimated` the active segment
+start; `approaching`/`arrived` past the trigger cover a departure the feed never
+showed. `stops_before` (1 to 3, default 1) and `include_transfers` (default
+true) live in `app_meta`, served by `GET/PUT /api/settings/alarm`.
+`missed_train` releases the leg's claim. Evaluate the immediate observed
 status in retroactive onboarding. Delete permanent 404/410 subscriptions and
 bound transient retries. Push acceptance is delivery-attempt evidence only.
 
@@ -142,10 +157,23 @@ Home Screen-installed iOS/iPadOS 16.4+ app, and Apple Push egress. Manually
 verify realtime/timer/transfer exact-once behavior and notification-tap focus;
 record only non-secret diagnostics.
 
-Leaflet is client-only. Keep browser globals and Leaflet imports inside the
-component effect boundary, validate map geometry, and clean maps/layers on
-identity changes and unmount. Do not let volatile polling counters recreate
-an imperative map.
+## Map
+
+Panels describe what to draw as a `MapScene` (`lib/map-scene.ts`: lines, stops,
+trains, camera); `MapStage` hands it to `components/map/engine.ts`, the only file
+that touches MapLibre and three.js and the only one that converts `[lat, lon]`
+to `[lon, lat]`. `MapStage` is mounted once for the life of the app; never key
+it. The camera moves only when `scene.key` changes. Equal scenes must not
+redraw, and the engine stops its frame loop when nothing moves. Every panel must
+work when the map fails to load. Keep the OpenFreeMap credit visible. No 3D
+buildings, and a single car per train.
+
+Lines follow Tmap's `shape`. `GET /api/journeys/current/arrivals` also returns
+`before`: earlier stops with coordinates (null when unknown) and `track`, the
+Tmap shape to the next stop. Tmap has no shape there, so
+`JourneyManager.track_between` borrows it from `route_options_cache` and
+`journeys` (scanned once per line per journey); an empty `track` is drawn
+straight. Never call Tmap for it.
 
 ## Core flow (read journey.py first for anything tracking-related)
 
@@ -195,24 +223,42 @@ Two tracking modes per leg, chosen in `board()`:
 
 Points are written incrementally as the train passes each station
 (`_log_segment`), not just at leg end — timestamps are spread across a
-segment proportional to distance along the Tmap `shape` linestring
-(`_distance_fractions`), so a restart mid-leg doesn't lose already-logged
-path. `db.add_point` dedups by `(journey_id, ts)`, so re-emitting is safe.
+segment proportional to distance along the Tmap `shape` linestring, so a restart mid-leg doesn't lose already-logged
+path. `db.add_point` keeps one point per `(journey_id, ts)`, latest wins; writing
+a stretch again at other times makes the line double back.
+Always write paths through `_timed_path`: it gives each vertex its own second
+and, when seconds run out, drops the vertices that bend the line least.
+`_make_room_after_previous_leg` keeps a retroactive boarding from starting
+before the previous leg ended, and `_forget_earlier_boarding` drops an abandoned
+boarding of the same leg; either would interleave two rides. Stations often sit
+a few metres off the shape, so compare points with both places
+(`_restore_leg_progress`). `_assert_one_way` in `tests/test_journey.py` checks
+that a recorded ride never doubles back; use it for any change here.
+
+Express legs list only their actual stops. `subway_feed._leg_offsets` counts the
+physical stations between them and `_to_leg_position` maps a train's hops onto
+the leg, so a train at a skipped station has `departed` the last planned stop.
 
 Manual overrides in `api.py` bypass tracking: alight (force leg complete),
-missed_train (back to picker, journey kept), cancel.
+missed_train (back to picker, journey kept), stop (end here and push, sets
+`ended_early`), cancel. `commit-timeline` sets `merged`; both are in the
+snapshot.
 
-## Route-history chooser
+## Saved and recent routes
 
-The initial rider search view calls `GET /api/routes/history`. It returns
-`most_used` and `recent` arrays of resolved `Station` pairs, each capped at
-five. `Database` derives the route key from the persisted itinerary's first
-leg start and final leg end, including their line keys: most-used groups all
-journeys by that key, while recent keeps the latest distinct keys. The API
-resolves those saved name/line pairs through `StationRegistry` so the frontend
-receives exact station IDs and can prefill both autocomplete selections without
-losing an interchange's selected line. Malformed historical itineraries or
-unresolvable station pairs are skipped safely.
+`saved_routes` keeps a name, a position and the whole itinerary, so starting one
+posts it straight to `POST /api/journeys` without a Tmap call. Endpoints:
+`GET/POST /api/saved-routes`, `PUT /api/saved-routes/order`, `PATCH` (rename)
+and `DELETE /api/saved-routes/{id}`.
+
+New `Itinerary`/`SubwayLeg` fields need defaults: unlike the search cache, saved
+routes cannot be thrown away.
+
+`GET /api/routes/history` returns `most_used` and `recent` arrays of resolved
+`Station` pairs, at most five each; the rider UI uses only `recent`. The route
+key is the first leg's start and last leg's end with their line keys, resolved
+through `StationRegistry` so an interchange keeps its selected line. Malformed
+itineraries and unresolvable stations are skipped.
 
 ## Via-station search
 
@@ -297,20 +343,18 @@ guessing a field name or shape when touching `tmap.py`.
 - Single active journey by design — `start_journey` cancels an existing
   non-completed journey. A completed journey is terminal history: preserve its
   database state when beginning the next journey so the debug view retains it.
-  A `push_failed` journey can temporarily show the station search through
-  "데이터 나중에 다시 보내기", but beginning a route still cancels that failed
+  A `push_failed` journey can be hidden with "나중에", but beginning a route still cancels that failed
   journey; don't add multi-journey support without discussing scope first.
-- Covered arrival cards must only expose `matches_direction === true`; never
+- The train list must only expose `matches_direction === true`; never
   offer an opposite-direction fallback. Uncovered legs board with a null train
   in timer mode.
-- `ArrivingTrain.status` preserves the feed's station-relative state for the
-  boarding diagram: render `arrived` on its reported station node, `approaching`
+- `ArrivingTrain.status` preserves the feed's station-relative state for the map
+  and the line diagram (`lib/trains.ts`): render `arrived` on its reported station node, `approaching`
   in the preceding segment, and `departed` in the following segment. Do not
   flatten every arrival into an in-between marker.
 - Keep an action success lock until the authoritative journey/leg snapshot
   changes. An in-flight flag alone permits duplicate actions during refresh.
-- `pushing` polling is frequent. Use stable journey/leg identity for map
-  lifecycle keys; keep progress metrics out of those keys.
+- `pushing` polling is frequent. Keep progress metrics out of `scene.key`.
 - Vitest must exclude both `test/e2e/**` and root `e2e/**`; Playwright owns
   browser specs. Rider E2E fixtures must route external map tiles locally.
 
@@ -321,7 +365,9 @@ in Python tests. The autouse `no_live_aeroapi` fixture fails any test that
 reaches AeroAPI unpatched (each call is billed). `tests/test_frontend_map.py` and `test_debug_locations.py`
 cover the retained debug view; `tests/test_static_delivery.py` protects static
 and API route ordering. Frontend units run in Vitest; Playwright verifies
-desktop and Pixel flows with stateful API mocks and locally fulfilled map tiles.
+desktop and Pixel flows on the exported build with stateful API mocks and
+locally fulfilled map tiles. Its route shapes are straight between stations, so
+screenshots from it look angular; that is the test data, not the app.
 Run a real static build and container smoke test after delivery changes. Add
 fixtures to `docs/api-samples/` if a backend test needs a new recorded API
 shape.

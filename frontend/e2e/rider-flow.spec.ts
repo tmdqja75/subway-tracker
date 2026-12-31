@@ -1,226 +1,204 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import {
-  activeOnTrainJourney,
-  completedJourney,
-  createMockApiState,
-  installMockBackend,
-  pushingJourney,
-  pushFailedJourney,
-  timerAwaitingBoardJourney,
-  type MockApiState,
+  commute, direct, journey, longNames, mockApi, type MockApi, riding, saved, serve, uncovered,
 } from "./fixtures";
 
-type BrowserProblems = {
-  consoleErrors: string[];
-  pageErrors: string[];
-};
+let api: MockApi;
+let pageErrors: string[];
+let consoleErrors: string[];
 
-let browserProblems: BrowserProblems | null = null;
-
-function watchBrowserProblems(page: Page): BrowserProblems {
-  const problems: BrowserProblems = { consoleErrors: [], pageErrors: [] };
-  page.on("console", (message) => {
-    if (message.type() === "error") {
-      problems.consoleErrors.push(message.text());
-    }
-  });
-  page.on("pageerror", (error) => problems.pageErrors.push(error.message));
-  return problems;
-}
-
-async function expectNativeTouchTarget(locator: ReturnType<Page["getByRole"]>) {
-  await expect(locator).toHaveJSProperty("tagName", "BUTTON");
-  await expect(locator).toBeEnabled();
-  const box = await locator.boundingBox();
-  expect(box).not.toBeNull();
-  expect(Math.min(box!.width, box!.height)).toBeGreaterThanOrEqual(44);
-}
-
-async function expectNoHorizontalOverflow(page: Page) {
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
-  expect(overflow).toBe(false);
-}
-
-async function expectOpenStreetMapTilesAreLocallyFulfilled(state: MockApiState, previousCount = 0) {
-  await expect.poll(() => state.fulfilledOpenStreetMapTileRequests.length).toBeGreaterThan(previousCount);
-  expect(state.fulfilledOpenStreetMapTileRequests).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        hostname: expect.stringMatching(/^(?:[a-z]+\.)?tile\.openstreetmap\.org$/),
-        method: "GET",
-      }),
-    ]),
-  );
-}
-
-async function openWithState(page: Page, state: MockApiState): Promise<BrowserProblems> {
-  const problems = watchBrowserProblems(page);
-  browserProblems = problems;
-  await installMockBackend(page, state);
+async function open(page: Page, change: Partial<MockApi> = {}) {
+  api = mockApi(change);
+  await serve(page, api);
   await page.goto("/");
-  await expect(page.getByRole("main", { name: "Subway Tracker 이동 화면" })).toBeVisible();
-  return problems;
 }
 
-test.afterEach(async ({ page }) => {
-  if (browserProblems) {
-    expect(browserProblems.pageErrors, "unexpected page errors").toEqual([]);
-    expect(browserProblems.consoleErrors, "unexpected console errors").toEqual([]);
-  }
-  browserProblems = null;
-  await page.unrouteAll({ behavior: "ignoreErrors" });
+test.beforeEach(({ page }) => {
+  pageErrors = [];
+  consoleErrors = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  page.on("console", (message) => message.type() === "error" && consoleErrors.push(message.text()));
+});
+test.afterEach(() => {
+  expect(pageErrors, "page errors").toEqual([]);
+  expect(api.outside, "requests to other sites").toEqual([]);
 });
 
-test("saved route history is side by side and fills exact station choices", async ({ page }) => {
-  const state = createMockApiState({ current: { state: "idle" } });
-  await openWithState(page, state);
+const button = (page: Page, name: string | RegExp) => page.getByRole("button", { name, exact: true });
+const region = (page: Page, name: string) => page.getByRole("region", { name });
+const calls = () => api.sent.map(({ call }) => call);
 
-  const mostUsed = page.getByRole("region", { name: "Most Used Route" });
-  const recent = page.getByRole("region", { name: "Recent Route" });
-  await expect(mostUsed).toBeVisible();
-  await expect(recent).toBeVisible();
-  await expect.poll(() => state.routeHistoryRequests).toBe(1);
-  const savedRoute = mostUsed.getByRole("button", { name: "강남 (2호선) → 홍대입구 (2호선)" });
-  await expectNativeTouchTarget(savedRoute);
-  await savedRoute.click();
+/** Nothing scrolls sideways, and every button is big enough to tap. */
+async function expectTidy(page: Page) {
+  const { overflow, small } = await page.evaluate(() => ({
+    overflow: document.documentElement.scrollWidth - window.innerWidth,
+    small: [...document.querySelectorAll<HTMLElement>("main button, main .segments label")]
+      .filter((element) => element.checkVisibility())
+      .map((element) => ({ name: element.ariaLabel ?? element.innerText, box: element.getBoundingClientRect() }))
+      .filter(({ box }) => Math.min(box.width, box.height) < 43.99)
+      .map(({ name, box }) => `${name}: ${box.width}x${box.height}`),
+  }));
+  expect(overflow).toBeLessThanOrEqual(0);
+  expect(small).toEqual([]);
+}
 
-  await expect(page.getByRole("combobox", { name: "출발역" })).toHaveValue("강남");
-  await expect(page.getByRole("combobox", { name: "도착역" })).toHaveValue("홍대입구");
-  await expect(page.getByText("선택됨: 강남 · 2호선")).toHaveAttribute("role", "status");
-  await expect(page.getByText("선택됨: 홍대입구 · 2호선")).toHaveAttribute("role", "status");
-  await expectNoHorizontalOverflow(page);
-});
+async function rideSavedRoute(page: Page) {
+  await expectTidy(page);
+  await button(page, /^출근/).click();
+  await expect(page.getByTestId("chosen-train")).toHaveText("오이도행곧 도착");
+  await expectTidy(page);
 
-test("rider selects exact stations, starts a returned route, then boards only a direction-safe train", async ({ page }) => {
-  const state = createMockApiState({ current: { state: "idle" } });
-  await openWithState(page, state);
+  await button(page, "상계").click();
+  await expect(page.getByRole("listitem").filter({ hasText: /^상계$/ })).toBeInViewport();
+  await expectTidy(page);
+  await region(page, "열차 고르기").getByRole("button", { name: "사당행, 2정거장 전" }).click();
+  await expect(page.getByRole("listitem")).toHaveCount(0);
+  await expect(page.getByTestId("chosen-train")).toHaveText("사당행2정거장 전");
+  await button(page, "이 열차 타기").click();
 
-  const origin = page.getByRole("combobox", { name: "출발역" });
-  await origin.fill("강남");
-  await expect(page.getByRole("option", { name: "강남 2호선" })).toBeVisible();
-  await page.getByRole("option", { name: "강남 2호선" }).click();
-  await expect(page.getByText("선택됨: 강남 · 2호선")).toHaveAttribute("role", "status");
+  await expect(page.getByTestId("ride-goal")).toContainText("동대문역사문화공원에서 내리기");
+  await expectTidy(page);
+  await button(page, "노원").click();
+  await expect(page.getByRole("listitem")).toHaveCount(13);
+  await expectTidy(page);
+  await button(page, "노원").click();
+  await expect(page.getByRole("listitem")).toHaveCount(0);
+  await button(page, "내렸어요").click();
 
-  const destination = page.getByRole("combobox", { name: "도착역" });
-  await destination.fill("홍대");
-  await expect(page.getByRole("option", { name: "홍대입구 2호선" })).toBeVisible();
-  await page.getByRole("option", { name: "홍대입구 2호선" }).click();
-  await expect(page.getByText("선택됨: 홍대입구 · 2호선")).toHaveAttribute("role", "status");
-  await expect.poll(() => state.stationSearchRequests).toEqual([
-    { method: "GET", q: "강남" },
-    { method: "GET", q: "홍대" },
+  await expect(page.getByRole("heading", { name: "동대문역사문화공원 도착" })).toBeVisible();
+  await expectTidy(page);
+  await button(page, "타임라인에 합치기").click();
+  await expect(page.getByText("타임라인에 합쳤어요")).toBeVisible();
+  await button(page, "완료").click();
+  await expect(region(page, "저장한 경로")).toBeVisible();
+
+  expect(calls()).toEqual([
+    "POST /journeys", "POST /journeys/current/board", "POST /journeys/current/alight",
+    "POST /journeys/current/commit-timeline", "POST /journeys/current/dismiss",
   ]);
+  expect(api.sent[1].body).toEqual({ train_no: "4102", retroactive: false });
+}
 
-  await expectNativeTouchTarget(page.getByRole("button", { name: "경로 찾기" }));
-  await page.getByRole("button", { name: "경로 찾기" }).click();
-  await expect(page.getByRole("list", { name: "추천 경로" })).toBeVisible();
-  await expect.poll(() => state.routeRequests.length).toBe(1);
-  expect(state.routeRequests).toEqual([
-    { start: "강남", end: "홍대입구", start_id: "0222", end_id: "0214" },
-  ]);
-
-  const routeCards = page.locator(".route-list__item > button.route-card");
-  await expect(routeCards).toHaveCount(state.itineraries.length);
-  for (let index = 0; index < state.itineraries.length; index += 1) {
-    await expectNativeTouchTarget(routeCards.nth(index));
-  }
-  await routeCards.first().click();
-  await expect.poll(() => state.startRequests.length).toBe(1);
-  expect(state.startRequests[0]).toEqual({ itinerary: state.itineraries[0] });
-
-  await expect(page.getByText("교대")).toBeVisible();
-  const train = page.getByRole("button", { name: /2207 열차/ });
-  await expectNativeTouchTarget(train);
-  await expect(train).toHaveAccessibleName(/접근 중/);
-  await expect(train).toContainText("성수행");
-  await expect(page.getByRole("button", { name: /2208 열차/ })).toHaveCount(0);
-  await expectNativeTouchTarget(page.getByRole("button", { name: "여정 취소" }));
-  await train.click();
-  await expect.poll(() => state.boardRequests.length).toBe(1);
-  expect(state.boardRequests).toEqual([{ train_no: "2207", retroactive: false }]);
-  await expect(page.getByRole("heading", { name: "수도권2호선" })).toBeVisible();
-  await expect(page.getByText("2207 열차 · 역삼 · 운행 중")).toBeVisible();
-  await expectOpenStreetMapTilesAreLocallyFulfilled(state);
-  await expectNoHorizontalOverflow(page);
+test("a saved route from the first tap to 완료", async ({ page }) => {
+  await open(page);
+  await expect(page.locator(".map-stage canvas")).toBeVisible();
+  await rideSavedRoute(page);
+  await expect(page.locator(".map-stage[data-failed]")).toHaveCount(0);
+  expect(consoleErrors).toEqual([]);
 });
 
-test("a timer-only leg remains boardable and submits the canonical null train payload", async ({ page }) => {
-  const state = createMockApiState({ current: timerAwaitingBoardJourney() });
-  await openWithState(page, state);
-
-  await expect(page.getByText("이 구간은 실시간 열차 위치를 지원하지 않아요.")).toBeVisible();
-  const timerBoard = page.getByRole("button", { name: "시간 기준으로 탑승 시작" });
-  await expectNativeTouchTarget(timerBoard);
-  await expectNativeTouchTarget(page.getByRole("button", { name: "여정 취소" }));
-  await timerBoard.click();
-  await expect.poll(() => state.boardRequests.length).toBe(1);
-  expect(state.arrivalsRequests).toBe(0);
-  expect(state.boardRequests).toEqual([{ train_no: null, retroactive: false }]);
-  await expect(page.getByText("예정 이동 시간을 기준으로 여정을 기록하고 있어요.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "내렸어요" })).toBeVisible();
-  await expectNoHorizontalOverflow(page);
+test("choosing a train on the map", async ({ page }) => {
+  await open(page, { current: journey(direct, "awaiting_board") });
+  await page.locator(".map-train", { hasText: "사당행" }).first().click();
+  await expect(page.getByTestId("chosen-train")).toContainText("사당행");
 });
 
-test("an authoritative on-train snapshot exposes accessible rider status and controls", async ({ page }) => {
-  const state = createMockApiState({ current: activeOnTrainJourney() });
-  await openWithState(page, state);
-
-  await expect(page.getByRole("heading", { name: "수도권2호선" })).toBeVisible();
-  await expect(page.getByText("2207 열차 · 역삼 · 운행 중")).toBeVisible();
-  await expect(page.getByText("실시간 위치를 받아 여정을 기록하고 있어요.")).toBeVisible();
-  await expect(page.getByText("기록된 위치 12개")).toBeVisible();
-  await expectOpenStreetMapTilesAreLocallyFulfilled(state);
-  await expectNativeTouchTarget(page.getByRole("button", { name: "내렸어요" }));
-  await expectNativeTouchTarget(page.getByRole("button", { name: "다른 열차를 탔어요" }));
-  await expectNativeTouchTarget(page.getByRole("button", { name: "여정 취소" }));
-  await expectNoHorizontalOverflow(page);
-});
-
-test("a failed transfer can defer delivery and return to station selection without retrying", async ({ page }) => {
-  const state = createMockApiState({ current: pushFailedJourney() });
-  await openWithState(page, state);
-
-  const deferDelivery = page.getByRole("button", { name: "데이터 나중에 다시 보내기" });
-  await expectNativeTouchTarget(deferDelivery);
-  await deferDelivery.click();
-
-  await expect(page.getByRole("combobox", { name: "출발역" })).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "도착역" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "어디로 이동하세요?" })).toBeVisible();
-  expect(state.retryRequests).toBe(0);
-  await expectNoHorizontalOverflow(page);
-});
-
-test("reload renders pushing, completed, and failed transfer snapshots; retry is single-shot and refreshes state", async ({ page }) => {
-  const state = createMockApiState({ current: pushingJourney() });
-  await openWithState(page, state);
-
-  const progress = page.getByRole("progressbar", { name: "이동 기록 전송 진행률" });
-  await expect(progress).toHaveAttribute("aria-valuenow", "40");
-  await expect(page.getByText("전송한 위치 2 / 5개 · 남은 위치 3개")).toBeVisible();
-
-  const tileRequestsBeforeCompletion = state.fulfilledOpenStreetMapTileRequests.length;
-  state.current = completedJourney();
-  await page.reload();
-  await expect(progress).toHaveAttribute("aria-valuenow", "100");
-  await expect(page.getByRole("heading", { name: "이동 기록 전송이 완료됐어요" })).toBeVisible();
-  await expectOpenStreetMapTilesAreLocallyFulfilled(state, tileRequestsBeforeCompletion);
-
-  state.current = pushFailedJourney();
-  await page.reload();
-  await expect(page.locator(".transfer-status__failure[role=alert]")).toContainText("전송 중 네트워크 오류가 발생했어요.");
-  await expect(page.getByText("기술 정보: upstream timed out")).toBeVisible();
-  const retry = page.getByRole("button", { name: "기록을 다시 전송" });
-  await expectNativeTouchTarget(retry);
-  await retry.evaluate((element) => {
-    const button = element as HTMLButtonElement;
-    button.click();
-    button.click();
+test("the ride works when the map can't draw", async ({ page }) => {
+  await page.addInitScript(() => {
+    HTMLCanvasElement.prototype.getContext = () => null;
   });
-  await expect.poll(() => state.retryRequests).toBe(1);
-  await expect(page.getByRole("heading", { name: "이동 기록 전송이 완료됐어요" })).toBeVisible();
-  expect(state.retryMethods).toEqual(["POST"]);
-  expect(state.retryPayloads).toEqual([null]);
-  await expectNoHorizontalOverflow(page);
+  await open(page);
+  await expect(page.locator(".map-stage[data-failed]")).toHaveCount(1);
+  await rideSavedRoute(page);
+});
+
+test("the ride works when the map host is down", async ({ page }) => {
+  await open(page, { mapStatus: 500 });
+  await rideSavedRoute(page);
+});
+
+test("searching with a via station and saving the result", async ({ page }) => {
+  await open(page, { saved: [] });
+  await expect(page.getByText("자주 타는 경로를 저장해 두면 한 번에 시작할 수 있어요.")).toBeVisible();
+  await button(page, "다른 역으로 가기").click();
+  await button(page, "경유역 추가").click();
+  for (const [field, text, option] of [
+    ["출발역", "상계", "상계 4호선"], ["경유역 1", "왕십", "왕십리 2호선"], ["도착역", "선릉", "선릉 2호선"],
+  ]) {
+    await page.getByRole("combobox", { name: field }).fill(text);
+    await page.getByRole("option", { name: option }).click();
+  }
+  await expectTidy(page);
+  await button(page, "경로 찾기").click();
+  await expect(button(page, /^52분 환승 2회/)).toBeVisible();
+  await expectTidy(page);
+  expect(api.sent[0].body).toEqual({
+    start: "상계", end: "선릉", start_id: "0410", end_id: "0220", vias: [{ name: "왕십리", station_id: "0208" }],
+  });
+
+  await button(page, "52분 경로 저장").click();
+  await page.getByRole("textbox", { name: "경로 이름" }).fill("출근");
+  await button(page, "저장").click();
+  await expect(button(page, /^출근 상계에서 선릉/)).toBeVisible();
+  await expect(page.getByRole("combobox")).toHaveCount(0);
+  expect(calls()).toEqual(["POST /routes", "POST /saved-routes"]);
+});
+
+test("settings are kept", async ({ page }) => {
+  await open(page);
+  await button(page, "설정").click();
+  await expectTidy(page);
+  await page.getByRole("radio", { name: "2", exact: true }).check();
+  await page.getByRole("radio", { name: "어둡게" }).check();
+  await expect.poll(() => api.alarm.stops_before).toBe(2);
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "설정" })).toHaveCount(0);
+  await expect(region(page, "저장한 경로")).toBeVisible();
+
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await button(page, "설정").click();
+  await expect(page.getByRole("radio", { name: "2", exact: true })).toBeChecked();
+  await expect(page.getByRole("radio", { name: "어둡게" })).toBeChecked();
+});
+
+test("a failed send can wait, then go out", async ({ page }) => {
+  await open(page, { current: journey(commute, "push_failed") });
+  await expect(page.getByText("전송 중 네트워크 오류가 발생했어요.")).toBeVisible();
+  await expectTidy(page);
+  await button(page, "나중에").click();
+  await expect(region(page, "저장한 경로")).toBeVisible();
+  await page.reload();
+  await button(page, "다시 보내기").click();
+  await expect(page.getByRole("heading", { name: "선릉 도착" })).toBeVisible();
+  expect(calls()).toEqual(["POST /journeys/current/retry-push"]);
+});
+
+test("a line without live trains", async ({ page }) => {
+  await open(page, { current: journey(uncovered, "awaiting_board") });
+  await expectTidy(page);
+  await button(page, "탑승").click();
+  await expect(page.getByText("실시간 위치가 없어 시간표로 추정하고 있어요.")).toBeVisible();
+  expect(api.sent[0].body).toEqual({ train_no: null, retroactive: false });
+});
+
+test("asking before cancelling, with the keyboard", async ({ page }) => {
+  await open(page, { current: riding(commute, 3) });
+  await button(page, "더 보기").focus();
+  await page.keyboard.press("Enter");
+  await button(page, "여정 취소").click();
+  await expect(page.getByRole("dialog", { name: "여정을 취소할까요?" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(button(page, "더 보기")).toBeFocused();
+  expect(calls()).toEqual([]);
+});
+
+test("long station names never overlap on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, { current: riding(longNames, 1), saved: [saved("긴 이름의 경로도 한 줄에 들어가야 해요", longNames)] });
+  await expect(button(page, "동대문역사문화공원")).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const [prev, center, next] = await page.locator(".station-sign > *").evaluateAll((names) => names.map((name) => {
+    const text = document.createRange();
+    text.selectNodeContents(name);
+    const box = name.matches("button") ? name.getBoundingClientRect() : text.getBoundingClientRect();
+    return { left: box.left, right: box.right };
+  }));
+  expect(prev.left).toBeGreaterThanOrEqual(0);
+  expect(prev.right).toBeLessThanOrEqual(center.left);
+  expect(center.right).toBeLessThanOrEqual(next.left);
+  expect(next.right).toBeLessThanOrEqual(390);
+  await expectTidy(page);
 });

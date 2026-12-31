@@ -1,5 +1,7 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
+import "./tokens.css";
 import "./globals.css";
+import "./panels.css";
 
 export const metadata: Metadata = {
   title: "Subway Tracker",
@@ -11,9 +13,26 @@ export const metadata: Metadata = {
   },
 };
 
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#E8EDF0" },
+    { media: "(prefers-color-scheme: dark)", color: "#16212D" },
+  ],
+};
+
+// Sets the theme before the first paint; hooks/use-display-settings.ts keeps it current.
+const themeScript = `try{var t=JSON.parse(localStorage.getItem("display")||"{}").theme}catch(e){}
+document.documentElement.dataset.theme=t==="light"||t==="dark"?t:matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"`;
+
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="ko">
+    <html lang="ko" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+      </head>
       <body>{children}</body>
     </html>
   );

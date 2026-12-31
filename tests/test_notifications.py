@@ -17,7 +17,7 @@ VAPID_SETTINGS = {
     "web_push_vapid_private_key": "private-key",
     "web_push_vapid_subject": "mailto:notifications@example.com",
 }
-PAYLOAD_FOR_DOGOK = '{"title":"Subway Tracker","body":"다음 역은 도곡이에요. 하차를 준비하세요.","url":"/"}'
+PAYLOAD_FOR_DOGOK = '{"title":"Subway Tracker","body":"곧 도곡에서 내려요. 하차를 준비하세요.","url":"/"}'
 
 
 class FakePushResponse:

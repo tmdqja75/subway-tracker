@@ -1,0 +1,43 @@
+/* Seoul Namsan is the typeface of Seoul's station signs. The files are not in
+   git (see public/fonts/LICENSE.md); without them the system fonts take over. */
+@font-face {
+  font-family: "Seoul Namsan";
+  src: url("/fonts/SeoulNamsan-Medium.woff2") format("woff2");
+  font-weight: 400 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Seoul Namsan";
+  src: url("/fonts/SeoulNamsan-ExtraBold.woff2") format("woff2");
+  font-weight: 600 800;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --font: "Seoul Namsan", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  --ink: #14263b;
+  --soft: #5a6b7d;
+  --panel: #ffffff;
+  --ground: #e8edf0;
+  --water: #bcd8e6;
+  --passed: #9db0bf;
+  --fill: #edf1f4;
+  --hair: #dce3e9;
+  --danger: #c22f35;
+  --focus: #2f7fd6;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #f1f5f8;
+  --soft: #a3b2c0;
+  --panel: #1d2a38;
+  --ground: #16212d;
+  --water: #0d3148;
+  --passed: #56687a;
+  --fill: #2c3b4a;
+  --hair: #33434f;
+  --danger: #ff8a8a;
+  --focus: #8cc4ff;
+}

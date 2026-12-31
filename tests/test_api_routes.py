@@ -1,14 +1,16 @@
 import sqlite3
 from types import SimpleNamespace
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from app.api import router
 from app.db import ROUTE_OPTIONS_CACHE_FORMAT_VERSION, Database
 from app.models import ArrivingTrain, Itinerary, LegStation, OnboardTrain, Station, SubwayLeg
 from app.stations import StationRegistry
-from app.subway_feed import SubwayApiError
+from app.subway_feed import StationSnapshot, SubwayApiError, TrainEntry
 from app.tmap import TmapError, TmapNoRouteError, TmapRouteSearchResult, reverse_itinerary
 
 
@@ -242,11 +244,15 @@ def test_routes_appends_reversed_itinerary_to_a_fresh_tmap_search(tmp_path, monk
     assert forward_cached[0].is_reversed is False
 
 
-def test_routes_appends_reversed_itinerary_to_an_existing_forward_cache_hit(tmp_path, monkeypatch):
+def test_routes_appends_only_new_reversed_itineraries_to_an_existing_forward_cache_hit(tmp_path, monkeypatch):
     db = Database(tmp_path / "tracker.db")
     app = make_app(db)
     db.cache_route_options("강남", "2호선", "사당", "2호선", [make_itinerary()])
-    db.cache_route_options("사당", "2호선", "강남", "2호선", [reverse_itinerary(make_itinerary())])
+    # one trip the forward search already has, and one it doesn't
+    db.cache_route_options(
+        "사당", "2호선", "강남", "2호선",
+        [reverse_itinerary(make_itinerary()), reverse_itinerary(make_itinerary(route="수도권2호선-other"))],
+    )
 
     async def fail_if_called(*args, **kwargs):
         raise AssertionError("Tmap should not be called on a forward cache hit")
@@ -264,6 +270,7 @@ def test_routes_appends_reversed_itinerary_to_an_existing_forward_cache_hit(tmp_
     assert len(body) == 2
     assert body[0]["is_reversed"] is False
     assert body[1]["is_reversed"] is True
+    assert body[1]["legs"][0]["route"] == "수도권2호선-other"
 
 
 def test_cache_route_options_stores_raw_tmap_response(tmp_path):
@@ -340,6 +347,9 @@ class FakeFeedManager:
         self.boarded: list = []
         self.retroactive: list = []
 
+    def track_between(self, line_key, a, b):
+        return [a, b]
+
     async def leg_snapshot(self, max_age):
         self.snapshot_calls.append(max_age)
         if self.error is not None:
@@ -401,7 +411,7 @@ def test_arrivals_on_uncovered_leg_returns_both_empty_train_lists(tmp_path):
     response = TestClient(app).get("/api/journeys/current/arrivals")
 
     assert response.status_code == 200
-    assert response.json() == {"covered": False, "trains": [], "already_onboard": [], "context_before": []}
+    assert response.json() == {"covered": False, "trains": [], "already_onboard": [], "before": []}
 
 
 def make_onboard_train(train_no: str = "onboard") -> OnboardTrain:
@@ -434,9 +444,9 @@ def test_arrivals_returns_stable_arrival_and_onboard_candidate_lists(tmp_path, m
         derived_from.append(("onboard", snapshot, current_leg, now))
         return [candidate]
 
-    def fake_context(snapshot, current_leg):
-        derived_from.append(("context", snapshot, current_leg))
-        return ["역삼", "선릉"]
+    def fake_context(snapshot, current_leg, window):
+        derived_from.append(("context", snapshot, current_leg, window))
+        return ["역삼", "사당"]
 
     monkeypatch.setattr("app.api.arrivals_from_snapshot", fake_arrivals)
     monkeypatch.setattr("app.api.onboard_candidates_from_snapshot", fake_onboard)
@@ -450,15 +460,53 @@ def test_arrivals_returns_stable_arrival_and_onboard_candidate_lists(tmp_path, m
         "covered": True,
         "trains": [arrival.model_dump()],
         "already_onboard": [candidate.model_dump()],
-        "context_before": ["역삼", "선릉"],
+        "before": [
+            {"name": "역삼", "lat": None, "lon": None, "track": ["역삼", "사당"]},
+            {"name": "사당", "lat": 37.4766, "lon": 126.9816, "track": ["사당", leg.start_name]},
+        ],
     }
     # one feed fetch per picker refresh; all three lists come from that snapshot
     assert manager.snapshot_calls == [10]
     assert derived_from == [
         ("arrivals", ["one-snapshot"], leg),
+        ("context", ["one-snapshot"], leg, 3),
         ("onboard", ["one-snapshot"], leg, 1_234),
-        ("context", ["one-snapshot"], leg),
     ]
+
+
+def _line_4_app(tmp_path, train_at: str) -> FastAPI:
+    """Stops S0..S7 then 사당; one train running toward 사당 from `train_at`."""
+    snapshot = [
+        StationSnapshot(
+            name=name, up=[],
+            dn=[TrainEntry("도착", "일반", "사당", "1")] if name == train_at else [],
+        )
+        for name in [*(f"S{i}" for i in range(6)), "강남", "S7", "사당"]
+    ]
+    leg = SubwayLeg(
+        route="수도권4호선", line_key="4호선", section_time=60, start_name="S7", end_name="사당",
+        stations=[
+            LegStation(index=0, name="S7", lat=37.4, lon=127.0),
+            LegStation(index=1, name="사당", lat=37.4768, lon=126.9817),
+        ],
+    )
+    return make_feed_app(tmp_path, FakeFeedManager(leg, snapshot=snapshot))
+
+
+def test_arrivals_response_includes_coordinates_of_earlier_stops(tmp_path):
+    def before(train_at):
+        body = TestClient(_line_4_app(tmp_path, train_at)).get("/api/journeys/current/arrivals").json()
+        return body["before"]
+
+    near = before("강남")
+    assert near[-1] == {"name": "강남", "lat": 37.4980, "lon": 127.0277, "track": ["강남", "S7"]}
+    assert near[0] == {"name": "S4", "lat": None, "lon": None, "track": ["S4", "S5"]}
+    assert [stop["name"] for stop in near] == ["S4", "S5", "강남"]
+
+    # one stop beyond the farthest approaching train, or the end of the line
+    assert [stop["name"] for stop in before("S3")] == ["S2", "S3", "S4", "S5", "강남"]
+    far = before("S0")
+    assert far[0]["name"] == "S0" and len(far) == 7
 
 
 def test_arrivals_returns_502_when_feed_fails(tmp_path):
@@ -508,7 +556,7 @@ def test_retroactive_board_rejects_candidate_that_disappeared_since_listing(tmp_
 
     monkeypatch.setattr("app.api.arrivals_from_snapshot", lambda snapshot, leg: [arrival_card])
     monkeypatch.setattr("app.api.onboard_candidates_from_snapshot", fake_onboard)
-    monkeypatch.setattr("app.api.boarding_context_from_snapshot", lambda snapshot, leg: [])
+    monkeypatch.setattr("app.api.boarding_context_from_snapshot", lambda snapshot, leg, window: [])
     client = TestClient(make_feed_app(tmp_path, manager))
 
     listing = client.get("/api/journeys/current/arrivals")
@@ -979,3 +1027,58 @@ def test_flight_routes_call_service_and_map_errors(tmp_path, monkeypatch):
     assert too_soon.status_code == 409
     assert too_soon.json()["detail"] == {"reason": "too_soon", "message": "try again in 30 s"}
     assert client.get("/api/flights/99").status_code == 404
+
+
+def test_alarm_settings_default_save_and_reject_out_of_range(tmp_path):
+    path = tmp_path / "tracker.db"
+    client = TestClient(make_app(Database(path)))
+    assert client.get("/api/settings/alarm").json() == {"stops_before": 1, "include_transfers": True}
+
+    saved = client.put("/api/settings/alarm", json={"stops_before": 3, "include_transfers": False})
+    assert (saved.status_code, saved.json()) == (200, {"stops_before": 3, "include_transfers": False})
+
+    for stops in (0, 4):
+        body = {"stops_before": stops, "include_transfers": True}
+        assert client.put("/api/settings/alarm", json=body).status_code == 422
+    reopened = TestClient(make_app(Database(path)))
+    assert reopened.get("/api/settings/alarm").json() == {"stops_before": 3, "include_transfers": False}
+
+
+def test_dismiss_answers_ok_or_409(tmp_path):
+    app = make_app(Database(tmp_path / "tracker.db"))
+    refused = []
+
+    def dismiss():
+        if refused:
+            raise ValueError("nothing to dismiss in state on_train")
+
+    app.state.manager.dismiss = dismiss
+    client = TestClient(app)
+
+    response = client.post("/api/journeys/current/dismiss")
+    assert (response.status_code, response.json()) == (200, {"ok": True})
+    refused.append(True)
+    assert client.post("/api/journeys/current/dismiss").status_code == 409
+
+
+def test_current_journey_socket_answers_like_the_get_route(tmp_path):
+    app = make_app(Database(tmp_path / "tracker.db"))
+    for snapshot in (None, {"state": "on_train", "journey_id": 7}):
+        app.state.manager.snapshot = lambda: snapshot
+        client = TestClient(app)
+        with client.websocket_connect(
+            "/api/journeys/current/socket", headers={"origin": "https://testserver"}
+        ) as socket:
+            assert socket.receive_json() == client.get("/api/journeys/current").json()
+
+
+@pytest.mark.parametrize("origin", ["https://evil.example", "https://testserver.evil.example", "null", None])
+def test_current_journey_socket_refuses_other_sites(tmp_path, origin):
+    """Browsers let any site open a WebSocket, so where the rider is must not leak through it."""
+    app = make_app(Database(tmp_path / "tracker.db"))
+    app.state.manager.snapshot = lambda: {"state": "on_train"}
+    with pytest.raises(WebSocketDisconnect):
+        with TestClient(app).websocket_connect(
+            "/api/journeys/current/socket", headers={"origin": origin} if origin else {}
+        ):
+            pass

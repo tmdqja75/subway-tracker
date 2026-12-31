@@ -1,6 +1,7 @@
 from enum import StrEnum
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 
 class JourneyState(StrEnum):
@@ -98,6 +99,24 @@ class Itinerary(BaseModel):
     # True when built by reverse_itinerary() from an opposite-direction cache
     # hit rather than parsed straight from a Tmap response.
     is_reversed: bool = False
+
+
+SavedRouteName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20)]
+
+
+class SavedRoute(BaseModel):
+    """A named itinerary the rider can start with one tap."""
+
+    id: int
+    name: str
+    itinerary: Itinerary
+
+
+class AlarmSettings(BaseModel):
+    """When the get-off alarm fires."""
+
+    stops_before: int = Field(default=1, ge=1, le=3)
+    include_transfers: bool = True
 
 
 class ArrivingTrain(BaseModel):

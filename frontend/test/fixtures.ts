@@ -4,6 +4,7 @@ import type {
   CurrentArrivalsResponse,
   IdleJourneySnapshot,
   Itinerary,
+  SavedRoute,
   Station,
   TrackPoint,
   TrainStatus,
@@ -27,7 +28,7 @@ export const itinerary: Itinerary = {
   legs: [
     {
       route: "수도권2호선",
-      line_key: "2",
+      line_key: "2호선",
       mode: "SUBWAY",
       section_time: 420,
       start_name: "강남",
@@ -86,10 +87,11 @@ export const activeJourneySnapshot = {
   leg_count: 1,
   leg: {
     route: "수도권2호선",
-    line_key: "2",
+    line_key: "2호선",
     start: "강남",
     end: "역삼",
     covered: true,
+    section_time: 420,
     stations: itinerary.legs[0].stations,
     shape: itinerary.legs[0].shape,
     transfer_walk_shape: [],
@@ -99,6 +101,8 @@ export const activeJourneySnapshot = {
   train: trainStatus,
   tracking_mode: "realtime",
   history_estimated: false,
+  ended_early: false,
+  merged: false,
   point_count: 1,
   error: null,
   transfer: null,
@@ -106,6 +110,8 @@ export const activeJourneySnapshot = {
     legs: [
       {
         route: "수도권2호선",
+        line_key: "2호선",
+        section_time: 420,
         start: "강남",
         end: "역삼",
         stations: itinerary.legs[0].stations,
@@ -136,5 +142,33 @@ export const arrivalsResponse: CurrentArrivalsResponse = {
   covered: true,
   trains: [arrivingTrain],
   already_onboard: [],
-  context_before: [],
+  before: [],
+};
+
+const commute = [
+  { line_key: "4호선", start: "상계", end: "동대문역사문화공원", section_time: 1_560 },
+  { line_key: "2호선", start: "동대문역사문화공원", end: "왕십리", section_time: 420 },
+  { line_key: "수인분당선", start: "왕십리", end: "선릉", section_time: 720 },
+];
+
+/** A saved route with two transfers. */
+export const savedRoute: SavedRoute = {
+  id: 7,
+  name: "출근",
+  itinerary: {
+    ...itinerary,
+    total_time: 3_100,
+    transfer_count: 2,
+    legs: commute.map(({ start, end, ...leg }, i) => ({
+      ...itinerary.legs[0],
+      ...leg,
+      start_name: start,
+      end_name: end,
+      stations: [
+        { index: 0, name: start, lat: 37 + i, lon: 127 },
+        { index: 1, name: end, lat: 37.9 + i, lon: 127 },
+      ],
+      shape: [[37 + i, 127], [37.5 + i, 127.1], [37.9 + i, 127]],
+    })),
+  },
 };

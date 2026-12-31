@@ -1,12 +1,16 @@
 """SQLite persistence. Single-user scale: sync sqlite3 with short transactions."""
 
 import json
+import logging
 import sqlite3
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
-from .models import Itinerary, TrackPoint
+from .models import AlarmSettings, Itinerary, SavedRoute, SubwayLeg, TrackPoint
 from .stations import normalize_name
+
+log = logging.getLogger(__name__)
 
 ROUTE_OPTIONS_CACHE_FORMAT_VERSION = "5"
 
@@ -21,6 +25,7 @@ CREATE TABLE IF NOT EXISTS journeys (
     tracking_mode TEXT,           -- realtime | timer
     leg_started_at INTEGER,
     history_estimated INTEGER NOT NULL DEFAULT 0,
+    ended_early INTEGER NOT NULL DEFAULT 0,
     error TEXT,
     error_reason TEXT,
     error_sent_points INTEGER,
@@ -100,6 +105,13 @@ CREATE TABLE IF NOT EXISTS flights (
     last_error TEXT,
     last_error_reason TEXT
 );
+CREATE TABLE IF NOT EXISTS saved_routes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    itinerary_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
 """
 
 
@@ -123,6 +135,7 @@ class Database:
             ("transfer_sent_points", "INTEGER"),
             ("transfer_total_points", "INTEGER"),
             ("history_estimated", "INTEGER NOT NULL DEFAULT 0"),
+            ("ended_early", "INTEGER NOT NULL DEFAULT 0"),
         ):
             if column not in journey_columns:
                 self.conn.execute(f"ALTER TABLE journeys ADD COLUMN {column} {column_type}")
@@ -214,6 +227,26 @@ class Database:
             self.conn.rollback()
             raise
 
+    def release_journey_leg_notification(self, journey_id: int, leg_idx: int) -> None:
+        """Forget a leg's alarm so the next train on it can alert again."""
+        for table in ("journey_leg_notification_deliveries", "journey_leg_notifications"):
+            self.conn.execute(
+                f"DELETE FROM {table} WHERE journey_id = ? AND leg_idx = ?", (journey_id, leg_idx)
+            )
+        self.conn.commit()
+
+    def get_alarm_settings(self) -> AlarmSettings:
+        row = self.conn.execute("SELECT value FROM app_meta WHERE key = 'alarm_settings'").fetchone()
+        return AlarmSettings.model_validate_json(row["value"]) if row else AlarmSettings()
+
+    def set_alarm_settings(self, settings: AlarmSettings) -> None:
+        self.conn.execute(
+            "INSERT INTO app_meta (key, value) VALUES ('alarm_settings', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (settings.model_dump_json(),),
+        )
+        self.conn.commit()
+
     def _get_pending_notification_deliveries(
         self, journey_id: int, leg_idx: int
     ) -> list[sqlite3.Row]:
@@ -290,6 +323,47 @@ class Database:
     def delete_flight(self, flight_id: int) -> None:
         self.conn.execute("DELETE FROM flights WHERE id = ?", (flight_id,))
         self.conn.commit()
+
+    def list_saved_routes(self) -> list[SavedRoute]:
+        routes = []
+        for row in self.conn.execute("SELECT * FROM saved_routes ORDER BY position, id"):
+            try:
+                routes.append(SavedRoute(id=row["id"], name=row["name"], itinerary=self.load_itinerary(row)))
+            except ValueError:  # bad JSON or a shape this version can't read
+                log.warning("skipping unreadable saved route id=%s", row["id"])
+        return routes
+
+    def get_saved_route(self, route_id: int) -> SavedRoute | None:
+        return next((route for route in self.list_saved_routes() if route.id == route_id), None)
+
+    def add_saved_route(self, name: str, itinerary: Itinerary) -> SavedRoute:
+        cur = self.conn.execute(
+            "INSERT INTO saved_routes (name, position, itinerary_json, created_at) "
+            "VALUES (?, (SELECT COALESCE(MAX(position), 0) + 1 FROM saved_routes), ?, ?)",
+            (name, itinerary.model_dump_json(), int(time.time())),
+        )
+        self.conn.commit()
+        return SavedRoute(id=cur.lastrowid, name=name, itinerary=itinerary)
+
+    def rename_saved_route(self, route_id: int, name: str) -> None:
+        self.conn.execute("UPDATE saved_routes SET name = ? WHERE id = ?", (name, route_id))
+        self.conn.commit()
+
+    def reorder_saved_routes(self, ids: list[int]) -> bool:
+        """False, changing nothing, unless ids is exactly the set the rider can see."""
+        if sorted(ids) != sorted(route.id for route in self.list_saved_routes()):
+            return False
+        self.conn.executemany(
+            "UPDATE saved_routes SET position = ? WHERE id = ?",
+            [(position, route_id) for position, route_id in enumerate(ids, 1)],
+        )
+        self.conn.commit()
+        return True
+
+    def delete_saved_route(self, route_id: int) -> bool:
+        cur = self.conn.execute("DELETE FROM saved_routes WHERE id = ?", (route_id,))
+        self.conn.commit()
+        return cur.rowcount > 0
 
     def create_journey(self, itinerary: Itinerary, state: str) -> int:
         cur = self.conn.execute(
@@ -436,6 +510,24 @@ class Database:
             [recent_routes[norm_key] for norm_key, _ in recent],
         )
 
+    def saved_legs(self, line_key: str) -> Iterator[SubwayLeg]:
+        """Every leg on a line among the searched and taken routes, newest first."""
+        rows = [
+            *self.conn.execute("SELECT itineraries_json AS data FROM route_options_cache ORDER BY updated_at DESC"),
+            *self.conn.execute(
+                "SELECT itinerary_json AS data FROM journeys GROUP BY itinerary_json ORDER BY MAX(id) DESC"
+            ),
+        ]
+        for row in rows:
+            try:
+                data = json.loads(row["data"])
+                for itinerary in data if isinstance(data, list) else [data]:
+                    for leg in itinerary["legs"]:
+                        if leg.get("line_key") == line_key:
+                            yield SubwayLeg.model_validate(leg)
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue  # historical rows may predate the current shape
+
     def get_cached_route_options(
         self,
         start_name: str,
@@ -496,14 +588,14 @@ class Database:
             "INSERT INTO points (journey_id, leg_idx, lat, lon, ts, estimated) "
             "VALUES (?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(journey_id, ts) DO UPDATE SET "
-            "lat = excluded.lat, lon = excluded.lon, estimated = excluded.estimated",
+            "leg_idx = excluded.leg_idx, lat = excluded.lat, lon = excluded.lon, estimated = excluded.estimated",
             (journey_id, leg_idx, p.lat, p.lon, p.ts, int(p.estimated)),
         )
         self.conn.commit()
 
-    def delete_points(self, journey_id: int, leg_idx: int) -> None:
+    def delete_points(self, journey_id: int, leg_idx: int, *, after: int = -1) -> None:
         self.conn.execute(
-            "DELETE FROM points WHERE journey_id = ? AND leg_idx = ?", (journey_id, leg_idx)
+            "DELETE FROM points WHERE journey_id = ? AND leg_idx = ? AND ts > ?", (journey_id, leg_idx, after)
         )
         self.conn.commit()
 
