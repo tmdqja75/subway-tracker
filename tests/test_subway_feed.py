@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import httpx
 import pytest
 import respx
@@ -81,6 +84,59 @@ async def test_an_unconfirmed_arrival_counts_as_arrived():
     snapshot = await fetch_line_snapshot("http://subway.test", "busan/1")
 
     assert snapshot[0].dn[0].status == "도착"
+
+
+def _entry(no: str, status: str | None) -> dict:
+    return {"no": no, "type": "일반", "status": status, "dest": "끝"}
+
+
+async def _parsed(is_timetable: bool, **trains) -> dict[str, tuple[list, list]]:
+    """Fetch a line 가-나-다 with `trains` as {stop: (up, dn)}; {stop: (up, dn)} of (no, status) back."""
+    data = [{"stn": name, "up": trains.get(name, ([], []))[0], "dn": trains.get(name, ([], []))[1]} for name in "가나다"]
+    with respx.mock:
+        respx.get("http://subway.test/subway/busan").mock(
+            return_value=httpx.Response(200, json={"isTimeTable": is_timetable, "data": data}))
+        snapshot = await fetch_line_snapshot("http://subway.test", "busan/102")
+    return {s.name: ([(t.no, t.status) for t in s.up], [(t.no, t.status) for t in s.dn]) for s in snapshot}
+
+
+@pytest.mark.parametrize("status", ["접근", None])
+async def test_a_timetable_train_on_its_way_has_left_the_previous_stop(status):
+    # The feed lists it at the next stop for the whole hop; "접근" there would count as having reached it.
+    assert await _parsed(True, 나=([_entry("218", status)], [_entry("219", status)])) == {
+        "가": ([], [("219", "출발")]), "나": ([], []), "다": ([("218", "출발")], []),
+    }
+
+
+async def test_a_timetable_train_with_no_previous_stop_is_standing_there():
+    assert await _parsed(True, 가=([], [_entry("219", None)]), 다=([_entry("218", None)], [])) == {
+        "가": ([], [("219", "도착")]), "나": ([], []), "다": ([("218", "도착")], []),
+    }
+
+
+async def test_a_timetable_train_at_a_platform_stays_there():
+    parsed = await _parsed(True, 나=([], [_entry("219", "도착")]))
+    assert parsed["나"] == ([], [("219", "도착")])
+
+
+async def test_live_answers_are_not_shifted():
+    parsed = await _parsed(False, 나=([], [_entry("219", "접근")]))
+    assert parsed["나"] == ([], [("219", "접근")])
+
+
+@pytest.mark.parametrize("line_id", ["101", "102"])
+@respx.mock
+async def test_recorded_timetable_answers_lose_no_train(line_id):
+    answer = json.loads((Path(__file__).resolve().parent.parent / "docs/api-samples/subway-busan-lines.json").read_text())[line_id]
+    assert answer["isTimeTable"] is True
+    listed = sorted(t["no"] for stop in answer["data"] for t in (*stop["up"], *stop["dn"]))
+    respx.get("http://subway.test/subway/busan").mock(return_value=httpx.Response(200, json=answer))
+
+    snapshot = await fetch_line_snapshot("http://subway.test", f"busan/{line_id}")
+
+    trains = [t for stop in snapshot for t in (*stop.up, *stop.dn)]
+    assert listed and sorted(t.no for t in trains) == listed
+    assert {t.status for t in trains} <= {"도착", "출발"}
 
 
 def test_step_is_plain_increment_for_non_looping_lines():

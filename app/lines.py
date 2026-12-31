@@ -25,13 +25,14 @@ LINE_KEY_TO_API_ID = {
     "서해선": "107",
     "공항철도": "108",
     "부산1호선": "busan/1", "부산2호선": "busan/2", "부산3호선": "busan/3", "부산4호선": "busan/4",
+    "동해선": "busan/101", "부산김해경전철": "busan/102",
 }
 
 # The feed works out these trains from a timetable: a delay never shows.
 TIMETABLE_LINES = frozenset({"동해선", "부산김해경전철"})
-BUSAN_LINES = TIMETABLE_LINES | {key for key, api_id in LINE_KEY_TO_API_ID.items() if api_id.startswith("busan/")}
+BUSAN_LINES = frozenset(key for key, api_id in LINE_KEY_TO_API_ID.items() if api_id.startswith("busan/"))
 
-_COVERED = LINE_KEY_TO_API_ID.keys() | BUSAN_LINES
+_COVERED = set(LINE_KEY_TO_API_ID)
 
 _TMAP_ALIASES = {
     "수도권광역급행철도": "GTX-A",

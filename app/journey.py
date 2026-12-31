@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 
 from .config import Settings
 from .db import Database
-from .lines import LINE_KEY_TO_API_ID
+from .lines import LINE_KEY_TO_API_ID, TIMETABLE_LINES
 from .models import Itinerary, JourneyState, OnboardTrain, SubwayLeg, TrackPoint, TrainStatus
 from .notifications import NotificationSender
 from .platform_history import infer_station_events, merge_event_times
@@ -1038,6 +1038,10 @@ class JourneyManager:
                 return
             try:
                 found = await self._realtime_update(j)
+                if not found and self._run_ended(j):
+                    log.info("journey %s: scheduled train %s ended its run", j.id, j.train_no)
+                    await self._complete_leg(j)
+                    found = True
             except SubwayApiError as e:
                 log.warning("subway feed error, keeping last anchor: %s", e)
                 found = False
@@ -1063,6 +1067,18 @@ class JourneyManager:
             return  # leg completed inside the update
         if j.tracking_mode == "timer":
             await self._timer_update(j)
+
+    def _run_ended(self, j: ActiveJourney) -> bool:
+        """Whether a train the feed no longer lists has reached the rider's last stop.
+
+        A timetable train is dropped the second its run ends, so one that vanishes
+        on the leg's last hop has arrived. Live trains also vanish for other reasons.
+        """
+        return (
+            j.leg.line_key in TIMETABLE_LINES
+            and j.anchor_phase == "segment"
+            and j.anchor_idx == len(j.leg.stations) - 2
+        )
 
     def _fall_back_to_timer(self, j: ActiveJourney, now: float) -> None:
         """Carry on by the timetable from where the train was last known to be.
@@ -1563,6 +1579,7 @@ class JourneyManager:
                 "start": leg.start_name,
                 "end": leg.end_name,
                 "covered": leg.line_key is not None,
+                "timetable": leg.line_key in TIMETABLE_LINES,
                 "section_time": leg.section_time,
                 "stations": [s.model_dump() for s in leg.stations],
                 "shape": leg.shape,

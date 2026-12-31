@@ -2423,3 +2423,75 @@ async def test_the_alarm_still_fires_after_an_outage(alarm_manager, monkeypatch)
         await asyncio.sleep(0)
     assert alarm_manager.notification_sender.calls == [(j.id, 0, "역4")]
     alarm_manager._stop_push()
+
+
+def _gimhae_itinerary(line_key: str = "부산김해경전철") -> Itinerary:
+    """공항 → 사상, the line's last stop, 120 s a hop, with a stop 4 m off the track like Tmap's."""
+    names = ["공항", "서부산 유통지구", "괘법 르네시떼", "사상"]
+    shape = [[35.17 - 0.001 * k, 128.95 + 0.0033 * k + (0.001 if k % 4 == 1 else 0.0)] for k in range(13)]
+    leg = SubwayLeg(
+        route=line_key, line_key=line_key, section_time=360, start_name=names[0], end_name=names[-1], shape=shape,
+        stations=[
+            LegStation(index=i, name=name, lat=shape[4 * i][0] + 0.00004, lon=shape[4 * i][1])
+            for i, name in enumerate(names)
+        ],
+    )
+    return Itinerary(total_time=360, transfer_count=0, total_walk_time=0, fare=1600, legs=[leg], summary=[])
+
+
+LAST_HOP = ((10, (0, "departed")), (120, (1, "departed")), (120, (2, "departed")))
+
+
+async def test_a_scheduled_train_that_ends_its_run_at_the_riders_stop_ends_the_leg(ending, monkeypatch):
+    # The feed drops a timetable train the second it reaches its last stop.
+    manager, clock = ending
+    j = await manager.start_journey(_gimhae_itinerary())
+    await manager.board("218")
+    await _script_feed(monkeypatch, clock, j.leg, *LAST_HOP, (120, None))(manager, j)
+    assert j.state == JourneyState.PUSHING
+    points = manager.db.get_points(j.id)
+    assert points[-1].ts == clock.now
+    _assert_one_way(manager, j)
+
+
+async def test_an_outage_on_the_last_hop_does_not_end_the_leg(ending, monkeypatch):
+    manager, clock = ending
+    j = await manager.start_journey(_gimhae_itinerary())
+    await manager.board("218")
+    await _script_feed(monkeypatch, clock, j.leg, *LAST_HOP, (10, "down"))(manager, j)
+    assert (j.state, j.tracking_mode) == (JourneyState.ON_TRAIN, "realtime")
+
+
+async def test_a_scheduled_train_lost_mid_leg_becomes_timed(ending, monkeypatch):
+    # As when the feed changes to the next day's timetable at midnight.
+    manager, clock = ending
+    j = await manager.start_journey(_gimhae_itinerary())
+    await manager.board("218")
+    await _script_feed(monkeypatch, clock, j.leg, (10, (0, "departed")), (5, None), (91, None))(manager, j)
+    assert (j.state, j.tracking_mode) == (JourneyState.ON_TRAIN, "timer")
+
+
+async def test_a_live_train_lost_on_the_last_hop_still_waits_90_seconds(ending, monkeypatch):
+    manager, clock = ending
+    j = await manager.start_journey(_gimhae_itinerary("부산2호선"))
+    await manager.board("2184")
+    await _script_feed(monkeypatch, clock, j.leg, *LAST_HOP, (10, None))(manager, j)
+    assert (j.state, j.tracking_mode) == (JourneyState.ON_TRAIN, "realtime")
+
+
+async def test_boarding_a_scheduled_train_that_has_just_left(ending, monkeypatch):
+    manager, clock = ending
+    j = await manager.start_journey(_gimhae_itinerary())
+    await manager.begin_realtime_tracking_from_onboard(OnboardTrain(
+        train_no="218", line_name="부산김해경전철", terminus="사상", direction_label="사상행", station_name="공항",
+        station_index=0, status="departed", observed_at=int(clock.now), matches_direction=True, is_express=False,
+    ))
+    await _script_feed(monkeypatch, clock, j.leg, (120, (1, "departed")), (120, (2, "departed")), (120, None))(manager, j)
+    assert j.state == JourneyState.PUSHING
+    _assert_one_way(manager, j)
+
+
+@pytest.mark.parametrize(("line_key", "timetable"), [("부산김해경전철", True), ("동해선", True), ("부산1호선", False), ("3호선", False)])
+async def test_the_snapshot_says_which_legs_run_on_a_timetable(manager, line_key, timetable):
+    await manager.start_journey(_gimhae_itinerary(line_key))
+    assert manager.snapshot()["leg"]["timetable"] is timetable

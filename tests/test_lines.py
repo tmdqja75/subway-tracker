@@ -18,6 +18,7 @@ def test_line_key_to_api_id_covers_every_currently_supported_line():
         "서해선": "107",
         "공항철도": "108",
         "부산1호선": "busan/1", "부산2호선": "busan/2", "부산3호선": "busan/3", "부산4호선": "busan/4",
+        "동해선": "busan/101", "부산김해경전철": "busan/102",
     }
 
 
