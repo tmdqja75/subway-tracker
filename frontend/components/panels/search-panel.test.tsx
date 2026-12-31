@@ -117,13 +117,19 @@ describe("asking for a route", () => {
 });
 
 describe("choosing a result", () => {
-  it("shows time, transfers and lines, and no fare or walking", async () => {
+  it("shows time, transfers and one row per line, and no fare or walking", async () => {
+    const [first, ...others] = savedRoute.itinerary.legs;
+    const uncovered = { ...first, line_key: null, route: "신림선" };
+    vi.mocked(searchRoutes).mockResolvedValue([
+      { ...savedRoute.itinerary, legs: [first, ...others] }, { ...itinerary, legs: [uncovered] },
+    ]);
     await open();
     await search();
-    expect(button(/^52분 ?환승/)).toHaveTextContent(/^52분환승 2회$/);
-    expect(button(/^7분 ?환승/)).toHaveTextContent(/^7분환승 없음$/);
-    expect(screen.getByRole("img", { name: "4호선, 2호선, 수인분당선" })).toBeInTheDocument();
-    expect(document.body.textContent).not.toMatch(/원|도보/);
+    const rows = [first, ...others].map((leg, i) => `${["4", "2", "수인분당"][i]}${leg.start_name}${Math.ceil(leg.section_time / 60)}분`);
+    expect(button(/^52분 ?환승/).textContent).toBe(`52분환승 2회${rows.join("")}`);
+    expect(button(/^7분 ?환승/).textContent).toMatch(/^7분환승 없음신림/);
+    expect(screen.getByRole("img", { name: "수인분당선" })).toHaveTextContent("수인분당");
+    expect(document.body.textContent).not.toMatch(/\d원|도보/);
     expect(screen.queryByRole("button", { name: "강남에서 잠실" })).toBeNull();
   });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { getLineColor, LINE_COLOR_FALLBACK, LINE_COLORS, shortLineLabel, textOnLine } from "./line-colors";
+import { getLineColor, LINE_COLOR_FALLBACK, LINE_COLORS, lineLabel, shortLineLabel, textOnLine } from "./line-colors";
 
 describe("getLineColor", () => {
   it("resolves exact line_key values used by legs", () => {
@@ -46,6 +46,20 @@ describe("shortLineLabel", () => {
     expect(shortLineLabel("경인선")).toBe("1");
     expect(shortLineLabel("분당선")).toBe("수인");
     expect(shortLineLabel(null)).toBe("?");
+  });
+});
+
+describe("lineLabel", () => {
+  it("names the whole line without 호선 or 선", () => {
+    expect(lineLabel("2호선")).toBe("2");
+    expect(lineLabel("수인분당선")).toBe("수인분당");
+    expect(lineLabel("공항철도")).toBe("공항철도");
+    expect(lineLabel("GTX-A")).toBe("GTX-A");
+  });
+
+  it("reads Tmap's names for lines without live positions", () => {
+    expect(lineLabel("신림선")).toBe("신림");
+    expect(lineLabel("KTX산천:용산-서울")).toBe("KTX산천");
   });
 });
 

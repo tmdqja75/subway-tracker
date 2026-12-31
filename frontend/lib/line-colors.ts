@@ -101,6 +101,11 @@ export function textOnLine(color: string): "#FFFFFF" | "#14263B" {
   return 1.05 / (luminance(color) + 0.05) >= 2.7 ? "#FFFFFF" : "#14263B";
 }
 
+/** Whole name for a wide badge: "2호선" -> "2", "수인분당선" -> "수인분당", "KTX산천:용산-서울" -> "KTX산천". */
+export function lineLabel(line: string): string {
+  return normalizeLineLabel(line.split(":")[0]).replace(/호?선$/, "");
+}
+
 /** Short badge text: "2호선" -> "2", "GTX-A" -> "GTX", others -> first two characters. */
 export function shortLineLabel(lineKey: string | null | undefined): string {
   if (!lineKey) {

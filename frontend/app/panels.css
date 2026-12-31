@@ -430,6 +430,19 @@ button.station-sign__center {
 .route-row__text > :last-child {
   text-align: right;
 }
+.route-row__legs {
+  display: grid;
+  gap: 8px;
+}
+.route-row__legs > span {
+  display: grid;
+  grid-template-columns: 76px 1fr auto;
+  align-items: center;
+  gap: 10px;
+}
+.route-row__legs > span > :nth-child(2) {
+  color: var(--ink);
+}
 .recent-rows {
   margin-top: 12px;
 }
@@ -618,6 +631,15 @@ button.station-sign__center {
   color: #fff;
   font-size: 13px;
   font-weight: 700;
+}
+.line-badge--name {
+  justify-self: start;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 13px;
+  font-size: 15px;
+  white-space: nowrap;
 }
 
 /* Finished */

@@ -143,6 +143,11 @@ async def _search_segment(db, settings, start, end) -> list[Itinerary]:
     return rail
 
 
+def _trip(itinerary: Itinerary) -> tuple:
+    """What makes two itineraries the same trip to a rider: lines and stations."""
+    return tuple((leg.route, leg.start_name, leg.end_name) for leg in itinerary.legs)
+
+
 def _join_segments(segments: list[list[Itinerary]]) -> list[Itinerary]:
     # ponytail: full cross product per fold is ≤10×10; trimming after each
     # fold keeps 3 vias at 300 joins instead of 10^4.
@@ -154,9 +159,7 @@ def _join_segments(segments: list[list[Itinerary]]) -> list[Itinerary]:
         )
         distinct: dict[tuple, Itinerary] = {}
         for it in joined:  # fastest first, so setdefault keeps the fastest
-            distinct.setdefault(
-                tuple((leg.route, leg.start_name, leg.end_name) for leg in it.legs), it
-            )
+            distinct.setdefault(_trip(it), it)
         itineraries = list(distinct.values())[:MAX_JOINED_ROUTES]
     return itineraries
 
@@ -208,8 +211,8 @@ async def routes(request: Request, body: RouteSearchRequest):
     start, end = stops
     itineraries = await _search_segment(db, settings, start, end)
 
-    # A same-route-opposite-direction cache hit is an extra option, never a
-    # replacement for the itineraries above — riders should see both.
+    # A same-route-opposite-direction cache hit adds options, never replaces
+    # the itineraries above; a trip already listed there isn't repeated.
     reverse_key = _route_cache_key(end, start)
     reverse_cached = db.get_cached_route_options(*reverse_key)
     if reverse_cached is not None:
@@ -218,7 +221,9 @@ async def routes(request: Request, body: RouteSearchRequest):
             reverse_key[0], reverse_key[1], reverse_key[2], reverse_key[3],
         )
         db.touch_cached_route_options(*reverse_key)
-        itineraries = [*itineraries, *(reverse_itinerary(it) for it in _without_bus(reverse_cached))]
+        listed = {_trip(it) for it in itineraries}
+        flipped = (reverse_itinerary(it) for it in _without_bus(reverse_cached))
+        itineraries = [*itineraries, *(it for it in flipped if _trip(it) not in listed)]
 
     return [it.model_dump() for it in itineraries]
 

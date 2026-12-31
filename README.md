@@ -269,6 +269,7 @@ persist outside the container.
   delete them in **설정**.
 - **다른 역으로 가기** searches any other pair of stations, with up to three
   **경유역** (via stations) and your recent routes.
+  Each result lists its lines with the boarding station and minutes for each.
 - Before boarding, the map shows every train you could take where it is now,
   including ones that just left. Tap a train, or the station name for a list.
 - While riding, one train car marks your position. Tap the station name in the

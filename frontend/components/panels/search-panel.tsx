@@ -7,7 +7,7 @@ import { addSavedRoute, getRouteHistory, searchRoutes, startJourney } from "../.
 import type { Itinerary, RouteHistoryItem, SavedRoute, Station } from "../../lib/types";
 import { StationAutocomplete } from "../station-autocomplete";
 import { Button } from "../ui/button";
-import { LineBar } from "../ui/line-bar";
+import { LineNameBadge } from "../ui/line-badge";
 import { NameDialog } from "../ui/name-dialog";
 import { START_ERROR } from "./home-panel";
 
@@ -177,7 +177,15 @@ export function SearchPanel({ mode, onStarted, onSaved, onClose }: SearchPanelPr
                   <b>{minutes(itinerary.total_time)}</b>
                   <span>{itinerary.transfer_count ? `환승 ${itinerary.transfer_count}회` : "환승 없음"}</span>
                 </span>
-                <LineBar legs={itinerary.legs} />
+                <span className="route-row__legs">
+                  {itinerary.legs.map((leg, i) => (
+                    <span key={i}>
+                      <LineNameBadge line={leg.line_key ?? leg.route} />
+                      <span>{leg.start_name}</span>
+                      <span>{minutes(leg.section_time)}</span>
+                    </span>
+                  ))}
+                </span>
               </button>
               {mode === "start" ? (
                 <button

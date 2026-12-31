@@ -244,11 +244,15 @@ def test_routes_appends_reversed_itinerary_to_a_fresh_tmap_search(tmp_path, monk
     assert forward_cached[0].is_reversed is False
 
 
-def test_routes_appends_reversed_itinerary_to_an_existing_forward_cache_hit(tmp_path, monkeypatch):
+def test_routes_appends_only_new_reversed_itineraries_to_an_existing_forward_cache_hit(tmp_path, monkeypatch):
     db = Database(tmp_path / "tracker.db")
     app = make_app(db)
     db.cache_route_options("강남", "2호선", "사당", "2호선", [make_itinerary()])
-    db.cache_route_options("사당", "2호선", "강남", "2호선", [reverse_itinerary(make_itinerary())])
+    # one trip the forward search already has, and one it doesn't
+    db.cache_route_options(
+        "사당", "2호선", "강남", "2호선",
+        [reverse_itinerary(make_itinerary()), reverse_itinerary(make_itinerary(route="수도권2호선-other"))],
+    )
 
     async def fail_if_called(*args, **kwargs):
         raise AssertionError("Tmap should not be called on a forward cache hit")
@@ -266,6 +270,7 @@ def test_routes_appends_reversed_itinerary_to_an_existing_forward_cache_hit(tmp_
     assert len(body) == 2
     assert body[0]["is_reversed"] is False
     assert body[1]["is_reversed"] is True
+    assert body[1]["legs"][0]["route"] == "수도권2호선-other"
 
 
 def test_cache_route_options_stores_raw_tmap_response(tmp_path):
