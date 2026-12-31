@@ -1,6 +1,6 @@
 # Subway Tracker
 
-Korean subway journey tracker. Pick a route, pick your train, and the server
+Korean subway journey tracker for the Seoul area and Busan. Pick a route, pick your train, and the server
 logs your position along the ride (interpolated between stations) and pushes
 the trace to your [Reitti](https://www.dedicatedcode.com/projects/reitti/)
 instance when you arrive.
@@ -15,18 +15,19 @@ frontend served from the same app in production.
 | Tmap Transit API (`transit/routes`) | route search, per-leg station lists + coordinates, leg travel times |
 | Seoul realtime subway position (OA-12764, `realtimePosition`) | tracking the boarded train and showing every train you could take, before and after the boarding station |
 | OpenFreeMap (`tiles.openfreemap.org`, OpenStreetMap data) | the rider map's background, loaded by the browser; no key needed |
-| Station master CSV (OA-21232) | station-name autocomplete + geocoding search endpoints |
+| Self-hosted subway feed, `/subway/busan` | the same for Busan: live trains on 1–4호선, timetable trains on 동해선 and 부산김해경전철; no API key needed |
+| Station master CSV (OA-21232, plus 158 Busan stations) | station-name autocomplete + geocoding search endpoints |
 | Reitti `POST /api/v1/ingest/owntracks` | final trace upload (one OwnTracks point per request; deduped by timestamp, so retries are safe) |
 | FlightAware AeroAPI `GET /flights/{ident}`, `/flights/{id}/track` | optional flight logging: look up a flight you took and fetch its recorded track (billed per call, about $0.017 per flight) |
 | Reitti `POST /api/v1/ingest/overland`, `POST /api/v2/workbench/commit` | flight logging: push a flight track to the `flight` device in one batch, then stitch it into the main timeline |
 
 ## Setup
 
-1. **Full station CSV**: `data/stations.csv` ships with a 10-row sample.
-   Download the full file from
+1. **Station CSV**: `data/stations.csv` ships complete: the Seoul-area file from
    [data.seoul.go.kr OA-21232](https://data.seoul.go.kr/dataList/OA-21232/S/1/datasetView.do)
-   and replace `data/stations.csv` (keep the header:
-   `역사_ID,역사명,호선,위도,경도`, UTF-8).
+   plus the Busan stations (IDs starting with `B`). If you replace it with a
+   newer Seoul file, keep the `B…` rows and the header
+   (`역사_ID,역사명,호선,위도,경도`, UTF-8).
 2. **Keys**: `cp .env.example .env` and fill in `TMAP_APP_KEY`,
    `SEOUL_API_KEY`, optional fallback `SEOUL_API_KEY_TWO`, `REITTI_URL`,
    `REITTI_TOKEN`.
@@ -270,6 +271,9 @@ persist outside the container.
 - **다른 역으로 가기** searches any other pair of stations, with up to three
   **경유역** (via stations) and your recent routes.
   Each result lists its lines with the boarding station and minutes for each.
+- Some names exist in both cities (시청, 교대). Pick the station from the list;
+  its line tells you which city. If you only type such a name, the app asks you
+  to choose.
 - Before boarding, the map shows every train you could take where it is now,
   including ones that just left. Tap a train, or the station name for a list.
 - While riding, one train car marks your position. Tap the station name in the
@@ -318,6 +322,16 @@ persist outside the container.
 - If you press **내렸어요** late and the next train is already moving, the end of
   the previous ride, the walk, and the new ride share that time, so the
   recorded line never doubles back.
+- **Busan**: 부산 1–4호선 use live positions, like Seoul. 동해선 and
+  부산김해경전철 publish none, so their trains come from the timetable. You pick
+  one the same way, marked **시간표 기준 · 실제와 다를 수 있어요**, and the ride
+  is recorded at scheduled times. If none matches your train, use **열차 없이
+  탑승** in the menu. The feed doesn't know public holidays, so on a weekday holiday those
+  two lines may show the wrong timetable.
+- To see real track before your boarding station on a new line, search that line
+  end to end once. For Busan that is six searches.
+- If the feed itself stops answering during a ride, the ride also continues on
+  estimated time after 90 s, from the train's last known position.
 - Lines the realtime API doesn't cover (and trains that vanish from the feed)
   fall back to time-based estimation using Tmap's leg travel time.
 - Journey state lives in SQLite; the server resumes tracking after a restart,

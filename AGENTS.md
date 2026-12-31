@@ -48,8 +48,9 @@ app/
                derivations: arrivals, onboard candidates, boarding context, locate_train
   platform_history.py  recorded platform snapshots -> per-station train event times
   tmap.py      Tmap transit route search client, itinerary parsing
-  stations.py  station CSV registry, name normalization/autocomplete
-  lines.py     Tmap route name <-> Seoul line-name/subwayId mapping
+  stations.py  station CSV registry, name normalization/autocomplete,
+               needs_choice (names used in two cities)
+  lines.py     Tmap route name <-> feed line ID (`busan/1`; no city = Seoul), TIMETABLE_LINES
   reitti.py    OwnTracks push to Reitti, retries, dedup by timestamp; Overland batch
                push and Workbench commit + job wait (used by flights.py)
   aeroapi.py   FlightAware AeroAPI client (billed per call, never retries)
@@ -217,9 +218,16 @@ Two tracking modes per leg, chosen in `board()`:
   train number. Poll `subway_feed.locate_train`, match by train number, interpolate
   lat/lon between stations by elapsed time. Polling cadence is adaptive
   (`_next_poll_delay`): fast near station events, slows to ~30s cruising.
-  Train missing from feed >90s -> falls back to timer mode.
+  Train missing from feed, or the feed failing, for >90s -> falls back to timer
+  mode. `_fall_back_to_timer` moves `leg_started_at` so the estimate continues
+  from the train's last known stop, not from the boarding time.
 - **timer**: uncovered line or no train picked. Advance along stations by
   Tmap `sectionTime` elapsed fraction, no live data.
+
+A realtime leg ends when the train is at the last stop, whatever its status
+(`departed` included). A train on a `TIMETABLE_LINES` line vanishes from the feed
+at its terminus, so there a train lost on the last hop also ends the leg
+(`_run_ended`); a live train lost there still waits the 90 s.
 
 Points are written incrementally as the train passes each station
 (`_log_segment`), not just at leg end — timestamps are spread across a
@@ -310,8 +318,8 @@ reversed cache hits.
 | Client | Notes |
 |---|---|
 | `tmap.py` | POST `transit/routes`, needs `appKey` header. Parses `passShape.linestring` ("lon,lat lon,lat...") into `[lat,lon]` shape points. Errors surface via `result.message`, not HTTP status. Transit API has no waypoint parameter; `count` is omitted so Tmap's default/max of 10 applies. |
-| `subway_feed.py` | GET `{SUBWAY_API_URL}/subway/seoul?lineId=` on the self-hosted feed (`~/Documents/server/subway`), which makes one live Seoul `realtimePosition` call per request — no caching there. Returns every station in line order with `up`/`dn` train lists (`status` 접근/도착/출발, `no`, `dest`). Line 2's up/dn labels are inverted relative to snapshot order (`_train_bucket`); 2/6호선 loop wraps live in `_LOOP_WRAP`. `fetch_line_snapshot` retries once on truncated JSON. |
-| `stations.py` | CSV-based, `normalize_name()` strips parens/whitespace/trailing 역 to reconcile name spelling differences across Tmap/CSV/Seoul APIs — use this whenever comparing station names across sources. Snapshot matching in `subway_feed.py` goes through it. |
+| `subway_feed.py` | GET `{SUBWAY_API_URL}/subway/{seoul\|busan}?lineId=` on the self-hosted feed (`~/Documents/server/subway`), which makes one live Seoul `realtimePosition` call per request — no caching there. Returns every station in line order with `up`/`dn` train lists (`status` 접근/도착/출발, `no`, `dest`). Line 2's up/dn labels are inverted relative to snapshot order (`_train_bucket`); 2/6호선 loop wraps live in `_LOOP_WRAP`. `fetch_line_snapshot` retries once on truncated JSON. Busan IDs in `LINE_KEY_TO_API_ID` carry the city (`busan/1`): 1–4 are live, 101 동해선 and 102 부산김해경전철 come from a timetable (`isTimeTable`). Timetable trains are listed at the stop they are heading for, so `_place_timetable_trains` moves them back to the stop they left. Public holidays are unknown to the feed. |
+| `stations.py` | CSV-based, `normalize_name()` strips parens/whitespace/`.`/`·`/trailing 역 to reconcile name spelling differences across Tmap/CSV/Seoul APIs — use this whenever comparing station names across sources. Snapshot matching in `subway_feed.py` goes through it. |
 | `reitti.py` | One OwnTracks point per HTTP request, 3 retries w/ backoff, dedup is server-side by timestamp so re-pushing all points on retry is fine. Flights use `push_points_overland` (GeoJSON batches of 2000 to `/api/v1/ingest/overland`, same dedup) and `wait_for_workbench_job`. |
 | `aeroapi.py` | `x-apikey` header; `/flights/{ident}` with UTC `start`/`end`, `/flights/{id}/track`. All times are UTC `Z`; airports carry IANA `timezone`. Every call is billed, so no retries. Samples in `docs/api-samples/aeroapi/`. |
 
@@ -323,6 +331,9 @@ guessing a field name or shape when touching `tmap.py`.
 - `lines.py` `tmap_route_to_line_key` returns `None` for uncovered lines —
   always handle that case (falls back to timer tracking), don't assume every
   leg has realtime coverage.
+- Station names are not unique across cities (시청, 교대). `_resolve_station` must
+  keep refusing an unpicked name when `StationRegistry.needs_choice` is true;
+  otherwise it silently resolves to Seoul.
 - Station name matching must always go through `normalize_name()` — raw
   string equality across Tmap/Seoul/CSV names will silently fail to match.
 - Tests: the `manager` fixture in `tests/test_journey.py` disables platform
