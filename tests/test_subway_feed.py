@@ -57,6 +57,32 @@ async def test_fetch_line_snapshot_raises_after_two_failures():
     assert route.call_count == 2
 
 
+@respx.mock
+async def test_fetch_busan_line_uses_the_busan_address():
+    route = respx.get("http://subway.test/subway/busan", params={"lineId": "1"}).mock(
+        return_value=httpx.Response(200, json={"isTimeTable": False, "data": [{"stn": "노포", "up": [], "dn": []}]})
+    )
+
+    snapshot = await fetch_line_snapshot("http://subway.test", "busan/1")
+
+    assert [s.name for s in snapshot] == ["노포"]
+    assert route.call_count == 1
+
+
+@respx.mock
+async def test_an_unconfirmed_arrival_counts_as_arrived():
+    # Naver last heard "approaching" and now predicts the platform; the feed writes "???".
+    respx.get("http://subway.test/subway/busan").mock(
+        return_value=httpx.Response(200, json={"isTimeTable": False, "data": [
+            {"stn": "신장림", "up": [], "dn": [{"status": "???", "type": "일반", "dest": "노포", "no": "2194"}]},
+        ]})
+    )
+
+    snapshot = await fetch_line_snapshot("http://subway.test", "busan/1")
+
+    assert snapshot[0].dn[0].status == "도착"
+
+
 def test_step_is_plain_increment_for_non_looping_lines():
     assert _step("3호선", 5, 1) == 6
     assert _step("3호선", 5, -1) == 4

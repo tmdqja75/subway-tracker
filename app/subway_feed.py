@@ -81,7 +81,8 @@ def _stations_between(line_key: str, start: int, target: int, direction: int) ->
 def _parse_entries(raw: list[dict]) -> list[TrainEntry]:
     return [
         TrainEntry(
-            status=entry.get("status") or "",
+            # "???": Naver last heard 접근 and now predicts the train is at this platform.
+            status="도착" if entry.get("status") == "???" else entry.get("status") or "",
             kind=entry.get("type") or "",
             dest=entry.get("dest") or "",
             no=entry.get("no") or "",
@@ -107,12 +108,13 @@ async def fetch_line_snapshot(base_url: str, line_id: str) -> list[StationSnapsh
     Retries once on malformed JSON: this API returned truncated responses
     under concurrent request load during manual testing.
     """
-    url = f"{base_url}/subway/seoul"
+    city, _, number = line_id.rpartition("/")
+    url = f"{base_url}/subway/{city or 'seoul'}"
     last_error: Exception | None = None
     async with httpx.AsyncClient(timeout=10) as client:
         for attempt in range(2):
             try:
-                resp = await client.get(url, params={"lineId": line_id})
+                resp = await client.get(url, params={"lineId": number})
                 resp.raise_for_status()
                 payload = resp.json()
             except (httpx.HTTPError, ValueError) as e:
