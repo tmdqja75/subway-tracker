@@ -23,6 +23,8 @@ export interface SelectableTrain {
   heading: number;
 }
 
+export const TIMETABLE_NOTE = "시간표 기준 · 실제와 다를 수 있어요";
+
 type Placed = Pick<SelectableTrain, "position" | "heading">;
 
 // The feed only says which stop a train is near; these put it visibly before or after.
@@ -131,6 +133,7 @@ export function selectableTrains(leg: JourneyLegSnapshot, arrivals: CurrentArriv
       : train);
 }
 
-export function defaultTrain(trains: SelectableTrain[]): SelectableTrain | null {
-  return trains[0] ?? null;
+/** A timetable lists no train before it leaves its first stop, so there the ones already gone are not the rider's. */
+export function defaultTrain(trains: SelectableTrain[], timetable: boolean): SelectableTrain | null {
+  return trains.find((train) => !timetable || !train.ahead) ?? null;
 }

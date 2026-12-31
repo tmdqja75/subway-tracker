@@ -122,6 +122,18 @@ describe("RidePanel", () => {
     expect(screen.getByText("실시간 위치가 없어 시간표로 추정하고 있어요.")).toBeInTheDocument();
   });
 
+  it("says when the train is only a scheduled one", () => {
+    const note = () => screen.queryByText("시간표 기준 · 실제와 다를 수 있어요");
+    const scheduled = { ...leg, timetable: true };
+    const { rerender } = render(panel());
+    expect(note()).toBeNull();
+    rerender(panel(journey({ leg: scheduled })));
+    expect(note()).toBeInTheDocument();
+    rerender(panel(journey({ leg: scheduled, tracking_mode: "timer", train: train("estimated", 1) })));
+    expect(note()).toBeNull();
+    expect(screen.getByText("실시간 위치가 없어 시간표로 추정하고 있어요.")).toBeInTheDocument();
+  });
+
   it("leaves out the train number, saved points and update time", () => {
     const { container } = render(panel(journey({ point_count: 987 })));
     expect(container.textContent).not.toMatch(/2221|987|업데이트|갱신/);

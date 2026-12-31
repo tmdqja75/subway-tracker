@@ -126,6 +126,8 @@ export interface JourneyLegSnapshot {
   start: string;
   end: string;
   covered: boolean;
+  /** Its trains come from a timetable, not from live positions. */
+  timetable: boolean;
   section_time: number;
   stations: LegStation[];
   shape: Coordinate[];

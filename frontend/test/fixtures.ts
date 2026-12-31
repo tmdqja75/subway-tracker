@@ -91,6 +91,7 @@ export const activeJourneySnapshot = {
     start: "강남",
     end: "역삼",
     covered: true,
+    timetable: false,
     section_time: 420,
     stations: itinerary.legs[0].stations,
     shape: itinerary.legs[0].shape,

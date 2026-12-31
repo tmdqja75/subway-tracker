@@ -1082,3 +1082,47 @@ def test_current_journey_socket_refuses_other_sites(tmp_path, origin):
             "/api/journeys/current/socket", headers={"origin": origin} if origin else {}
         ):
             pass
+
+
+def _two_city_app(tmp_path, monkeypatch):
+    """시청 in Seoul and Busan, 서면 only in Busan; records each Tmap search as (start, end) latitudes."""
+    app = make_app(Database(tmp_path / "tracker.db"))
+    app.state.stations = StationRegistry([
+        Station(station_id="0151", name="시청", line="1호선", lat=37.5657, lon=126.9769),
+        Station(station_id="B1-28", name="시청", line="부산1호선", lat=35.1797, lon=129.0765),
+        Station(station_id="B1-25", name="서면", line="부산1호선", lat=35.1577, lon=129.0591),
+        Station(station_id="B1-40", name="노포", line="부산1호선", lat=35.2838, lon=129.0950),
+    ])
+    searches = []
+
+    async def fake_search(app_key, start_lon, start_lat, end_lon, end_lat):
+        searches.append((start_lat, end_lat))
+        return TmapRouteSearchResult(itineraries=[make_itinerary("부산1호선")], raw_response_json="{}")
+
+    monkeypatch.setattr("app.api.search_routes_with_raw_response", fake_search)
+    return TestClient(app), searches
+
+
+@pytest.mark.parametrize("body", [
+    {"start": "시청", "end": "서면"},
+    {"start": "서면", "end": "시청"},
+    {"start": "서면", "end": "노포", "vias": [{"name": "시청"}]},
+    {"start": "시청", "end": "서면", "start_id": "gone"},
+])
+def test_a_typed_name_in_both_cities_asks_the_rider_to_pick(tmp_path, monkeypatch, body):
+    client, searches = _two_city_app(tmp_path, monkeypatch)
+
+    response = client.post("/api/routes", json=body)
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "시청은(는) 여러 곳에 있어요. 목록에서 골라 주세요."
+    assert searches == []
+
+
+def test_a_picked_station_is_never_questioned(tmp_path, monkeypatch):
+    client, searches = _two_city_app(tmp_path, monkeypatch)
+
+    response = client.post("/api/routes", json={"start": "시청", "start_id": "B1-28", "end": "서면"})
+
+    assert response.status_code == 200
+    assert searches == [(35.1797, 35.1577)]

@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 
 from .config import Settings
 from .db import Database
-from .lines import LINE_KEY_TO_API_ID
+from .lines import LINE_KEY_TO_API_ID, TIMETABLE_LINES
 from .models import Itinerary, JourneyState, OnboardTrain, SubwayLeg, TrackPoint, TrainStatus
 from .notifications import NotificationSender
 from .platform_history import infer_station_events, merge_event_times
@@ -989,8 +989,6 @@ class JourneyManager:
                     return
                 try:
                     await self._tick(j)
-                except SubwayApiError as e:
-                    log.warning("subway feed error, keeping last anchor: %s", e)
                 except Exception:
                     log.exception("tracker tick failed")
                 if not j or j.state != JourneyState.ON_TRAIN:
@@ -1038,7 +1036,15 @@ class JourneyManager:
             if j.next_seoul_poll_at and now < j.next_seoul_poll_at:
                 self._local_realtime_update(j, now)
                 return
-            found = await self._realtime_update(j)
+            try:
+                found = await self._realtime_update(j)
+                if not found and self._run_ended(j):
+                    log.info("journey %s: scheduled train %s ended its run", j.id, j.train_no)
+                    await self._complete_leg(j)
+                    found = True
+            except SubwayApiError as e:
+                log.warning("subway feed error, keeping last anchor: %s", e)
+                found = False
             if not found:
                 now = time.time()
                 j.lost_polls += 1
@@ -1046,14 +1052,12 @@ class JourneyManager:
                     j.missing_since = now
                 missing_for = now - j.missing_since
                 log.debug(
-                    "journey %s: train %s not in position feed (lost_polls=%d missing_for=%.1fs/%.1fs)",
+                    "journey %s: no position for train %s (lost_polls=%d missing_for=%.1fs/%.1fs)",
                     j.id, j.train_no, j.lost_polls, missing_for, LOST_TRAIN_FALLBACK_SECONDS,
                 )
                 if missing_for >= LOST_TRAIN_FALLBACK_SECONDS:
                     log.warning("train %s lost, falling back to timer", j.train_no)
-                    j.tracking_mode = "timer"
-                    j.missing_since = None
-                    self.db.update_journey(j.id, tracking_mode="timer")
+                    self._fall_back_to_timer(j, now)
             else:
                 j.lost_polls = 0
                 j.missing_since = None
@@ -1063,6 +1067,37 @@ class JourneyManager:
             return  # leg completed inside the update
         if j.tracking_mode == "timer":
             await self._timer_update(j)
+
+    def _run_ended(self, j: ActiveJourney) -> bool:
+        """Whether a train the feed no longer lists has reached the rider's last stop.
+
+        A timetable train is dropped the second its run ends, so one that vanishes
+        on the leg's last hop has arrived. Live trains also vanish for other reasons.
+        """
+        return (
+            j.leg.line_key in TIMETABLE_LINES
+            and j.anchor_phase == "segment"
+            and j.anchor_idx == len(j.leg.stations) - 2
+        )
+
+    def _fall_back_to_timer(self, j: ActiveJourney, now: float) -> None:
+        """Carry on by the timetable from where the train was last known to be.
+
+        Counting from the boarding tap would put a ride ahead by however long
+        the rider waited for the train, and could end it on the spot. The train
+        kept moving while the feed was silent, so count from when it was last
+        seen, unless it had not reached the rider yet.
+        """
+        if j.logged_idx > 0 or (j.last_status and j.last_status.status != "before_leg"):
+            now = j.missing_since or now
+        idx, fraction = self._hop_position(j, now)
+        if idx < j.logged_idx:
+            idx, fraction = j.logged_idx, 0.0
+        done = (idx + fraction) / max(len(j.leg.stations) - 1, 1)
+        j.leg_started_at = int(now - max(j.leg.section_time, 60) * done)
+        j.tracking_mode = "timer"
+        j.missing_since = None
+        self.db.update_journey(j.id, tracking_mode="timer", leg_started_at=j.leg_started_at)
 
     def _local_realtime_update(self, j: ActiveJourney, now: float) -> None:
         """Refresh the displayed train position between Seoul API polls.
@@ -1143,8 +1178,7 @@ class JourneyManager:
         )
         self._claim_alarm(j)
 
-        arrived_at_end = idx >= len(j.leg.stations) - 1 and result.status in ("approaching", "arrived")
-        if arrived_at_end:
+        if idx >= len(j.leg.stations) - 1:  # "departed" too: a poll can miss the stop itself
             log.debug("journey %s: reached end station idx=%d, completing leg", j.id, idx)
             await self._complete_leg(j)
         return True
@@ -1549,6 +1583,7 @@ class JourneyManager:
                 "start": leg.start_name,
                 "end": leg.end_name,
                 "covered": leg.line_key is not None,
+                "timetable": leg.line_key in TIMETABLE_LINES,
                 "section_time": leg.section_time,
                 "stations": [s.model_dump() for s in leg.stations],
                 "shape": leg.shape,

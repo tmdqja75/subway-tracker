@@ -95,7 +95,10 @@ def _route_cache_key(start, end) -> tuple[str, str, str, str]:
 
 
 def _resolve_station(registry, name: str, station_id: str | None):
-    station = (registry.get(station_id) if station_id else None) or registry.find(name)
+    station = registry.get(station_id) if station_id else None
+    if not station and registry.needs_choice(name):
+        raise HTTPException(400, f"{name}은(는) 여러 곳에 있어요. 목록에서 골라 주세요.")
+    station = station or registry.find(name)
     if not station:
         raise HTTPException(404, f"역을 찾지 못했어요: {name}")
     return station

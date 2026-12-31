@@ -8,6 +8,15 @@ Live responses captured 2026-07-09, pretty-printed JSON. API keys not included.
 | `seoul-realtime-position.json` | Seoul `realtimePosition/0/200/3호선` | All trains on line 3. Key fields: `trainNo`, `statnNm`, `trainSttus` (0 진입 / 1 도착 / 2 출발 / 3 전역출발), `updnLine`, `statnTnm` (terminus). |
 | `seoul-realtime-arrival.json` | Seoul `realtimeStationArrival/0/30/선릉` | Trains approaching 선릉, all lines. Key fields: `subwayId` (line code), `btrainNo` (matches position `trainNo`), `barvlDt` (ETA sec), `trainLineNm` ("종착행 - 방면"), `bstatnNm` (terminus), `arvlMsg2`. |
 
+## Busan
+
+Captured 2026-12-31. API keys not included.
+
+| File | API | Request |
+|---|---|---|
+| `tmap-busan-routes.json` | Tmap Transit `POST /transit/routes` | 공항(128.9487, 35.1717) → 수영(129.1148, 35.1655). Routes are named `부산3호선`, `부산김해경전철`; same shape as Seoul. |
+| `subway-busan-lines.json` | Self-hosted feed `GET /subway/busan?lineId=` | One answer per line, keyed by lineId. `1` to `4` are live and can carry status `???`; `101` 동해선 and `102` 부산김해경전철 have `isTimeTable: true`, and `102` has no status. |
+
 ## FlightAware AeroAPI (`aeroapi/`)
 
 Captured 2026-12-15 on the Personal tier, pretty-printed JSON. API key not included.

@@ -18,6 +18,7 @@ import {
 import { getLineColor } from "../../lib/line-colors";
 import type { MapScene } from "../../lib/map-scene";
 import { isEstimated, isWaitingForTrain, minutesLeft, rideSign } from "../../lib/ride";
+import { TIMETABLE_NOTE } from "../../lib/trains";
 import type { OnTrainJourney, TrainStatus } from "../../lib/types";
 import { ActionMenu, type ActionMenuItem } from "../ui/action-menu";
 import { Button } from "../ui/button";
@@ -124,7 +125,7 @@ export function RidePanel({ journey, onRefresh, onScene, diagramOpen, onDiagramT
         </p>
         {isEstimated(journey) ? (
           <p className="panel__note">실시간 위치가 없어 시간표로 추정하고 있어요.</p>
-        ) : null}
+        ) : leg.timetable ? <p className="panel__note">{TIMETABLE_NOTE}</p> : null}
         {error ? <p className="panel__error" role="alert">{error}</p> : null}
         <div className="panel__actions">
           {waiting ? null : <Button disabled={locked} onClick={alight}>내렸어요</Button>}

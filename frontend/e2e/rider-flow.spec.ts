@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import {
-  commute, direct, journey, longNames, mockApi, type MockApi, riding, saved, serve, uncovered,
+  busan, commute, direct, journey, longNames, mockApi, type MockApi, riding, saved, serve, uncovered, waitingAtLeg,
 } from "./fixtures";
 
 let api: MockApi;
@@ -171,6 +171,23 @@ test("a line without live trains", async ({ page }) => {
   await button(page, "탑승").click();
   await expect(page.getByText("실시간 위치가 없어 시간표로 추정하고 있어요.")).toBeVisible();
   expect(api.sent[0].body).toEqual({ train_no: null, retroactive: false });
+});
+
+test("changing from a live line to one that runs on a timetable", async ({ page }) => {
+  const note = page.getByText("시간표 기준 · 실제와 다를 수 있어요");
+  await open(page, { current: waitingAtLeg(busan, 0) });
+  await expect(button(page, "이 열차 타기")).toBeEnabled();
+  await expect(note).toHaveCount(0);
+
+  api.current = waitingAtLeg(busan, 1);
+  await page.reload();
+  await expect(note).toBeVisible();
+  await expectTidy(page);
+  await button(page, "더 보기").click();
+  await button(page, "열차 없이 탑승").click();
+  await expect(page.getByText("실시간 위치가 없어 시간표로 추정하고 있어요.")).toBeVisible();
+  await expect(note).toHaveCount(0);
+  expect(api.sent.map(({ body }) => body)).toEqual([{ train_no: null, retroactive: false }]);
 });
 
 test("asking before cancelling, with the keyboard", async ({ page }) => {

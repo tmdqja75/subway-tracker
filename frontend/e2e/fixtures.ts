@@ -55,6 +55,12 @@ export const uncovered = route([
   leg(null, [["회룡", 37.7249, 127.0469], ["범골", 37.7287, 127.0436], ["경전철의정부", 37.7372, 127.0433]], 360),
 ], 360);
 
+/** A live line, then one that runs on a timetable. */
+export const busan = route([
+  leg("부산3호선", [["구포", 35.2053, 128.9974], ["강서구청", 35.2103, 128.9857], ["체육공원", 35.2107, 128.9745], ["대저", 35.2131, 128.9606]], 420),
+  leg("부산김해경전철", [["대저", 35.2131, 128.9606], ["등구", 35.2036, 128.9586], ["덕두", 35.1845, 128.9552], ["공항", 35.1717, 128.9487]], 480),
+], 960);
+
 /** Long names side by side, the hardest case for the sign. */
 export const longNames = route([
   leg("2호선", [
@@ -68,6 +74,10 @@ export const saved = (name: string, itinerary: Itinerary, id = 1): SavedRoute =>
 type State = ActiveJourneySnapshot["state"];
 const sent = { sent_points: 5, total_points: 5, remaining_points: 0, progress_percent: 100 };
 
+const onLeg = <T extends { line_key: string | null }>(current: T) => ({
+  ...current, covered: current.line_key !== null, timetable: current.line_key === "부산김해경전철",
+});
+
 export function journey(itinerary: Itinerary, state: State, change: Partial<ActiveJourneySnapshot> = {}): ActiveJourneySnapshot {
   const legs = itinerary.legs.map(({ start_name, end_name, ...rest }) => ({ ...rest, start: start_name, end: end_name }));
   return {
@@ -75,7 +85,7 @@ export function journey(itinerary: Itinerary, state: State, change: Partial<Acti
     state,
     leg_idx: 0,
     leg_count: legs.length,
-    leg: { ...legs[0], covered: legs[0].line_key !== null },
+    leg: onLeg(legs[0]),
     summary: [],
     train: null,
     tracking_mode: null,
@@ -91,6 +101,12 @@ export function journey(itinerary: Itinerary, state: State, change: Partial<Acti
     } : null,
     ...change,
   } as ActiveJourneySnapshot;
+}
+
+/** The same journey, waiting at the start of leg `leg_idx`. */
+export function waitingAtLeg(itinerary: Itinerary, leg_idx: number): ActiveJourneySnapshot {
+  const trip = journey(itinerary, "awaiting_board");
+  return { ...trip, leg_idx, leg: onLeg(trip.trip.legs[leg_idx]) } as ActiveJourneySnapshot;
 }
 
 /** Riding, with the train just past stop `at`. */

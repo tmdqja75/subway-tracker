@@ -10,7 +10,7 @@ functions in this module, reconstruct both "where is train X right now" and
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import httpx
 
@@ -81,7 +81,8 @@ def _stations_between(line_key: str, start: int, target: int, direction: int) ->
 def _parse_entries(raw: list[dict]) -> list[TrainEntry]:
     return [
         TrainEntry(
-            status=entry.get("status") or "",
+            # "???": Naver last heard 접근 and now predicts the train is at this platform.
+            status="도착" if entry.get("status") == "???" else entry.get("status") or "",
             kind=entry.get("type") or "",
             dest=entry.get("dest") or "",
             no=entry.get("no") or "",
@@ -91,7 +92,7 @@ def _parse_entries(raw: list[dict]) -> list[TrainEntry]:
 
 
 def _parse_snapshot(payload: dict) -> list[StationSnapshot]:
-    return [
+    snapshot = [
         StationSnapshot(
             name=entry.get("stn", ""),
             up=_parse_entries(entry.get("up") or []),
@@ -99,6 +100,25 @@ def _parse_snapshot(payload: dict) -> list[StationSnapshot]:
         )
         for entry in payload.get("data") or []
     ]
+    return _place_timetable_trains(snapshot) if payload.get("isTimeTable") else snapshot
+
+
+def _place_timetable_trains(snapshot: list[StationSnapshot]) -> list[StationSnapshot]:
+    """Put trains between stops at the stop they left, as 출발.
+
+    A timetable line lists a train at its next stop for the whole hop, as 접근 or
+    with no status. The tracker takes 접근 as having reached the stop, so rides
+    would be logged a hop early and end one stop short.
+    """
+    placed = [StationSnapshot(name=stop.name, up=[], dn=[]) for stop in snapshot]
+    for idx, stop in enumerate(snapshot):
+        for bucket, entries, left in (("up", stop.up, idx + 1), ("dn", stop.dn, idx - 1)):
+            for entry in entries:
+                if entry.status == "도착" or not 0 <= left < len(snapshot):
+                    getattr(placed[idx], bucket).append(replace(entry, status="도착"))
+                else:
+                    getattr(placed[left], bucket).append(replace(entry, status="출발"))
+    return placed
 
 
 async def fetch_line_snapshot(base_url: str, line_id: str) -> list[StationSnapshot]:
@@ -107,12 +127,13 @@ async def fetch_line_snapshot(base_url: str, line_id: str) -> list[StationSnapsh
     Retries once on malformed JSON: this API returned truncated responses
     under concurrent request load during manual testing.
     """
-    url = f"{base_url}/subway/seoul"
+    city, _, number = line_id.rpartition("/")
+    url = f"{base_url}/subway/{city or 'seoul'}"
     last_error: Exception | None = None
     async with httpx.AsyncClient(timeout=10) as client:
         for attempt in range(2):
             try:
-                resp = await client.get(url, params={"lineId": line_id})
+                resp = await client.get(url, params={"lineId": number})
                 resp.raise_for_status()
                 payload = resp.json()
             except (httpx.HTTPError, ValueError) as e:

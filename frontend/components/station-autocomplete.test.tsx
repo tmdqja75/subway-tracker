@@ -103,6 +103,24 @@ describe("StationAutocomplete", () => {
     expect(input).toHaveAttribute("aria-controls", "origin-listbox");
   });
 
+  it("tells two cities' stations apart by line, and picks the one tapped", async () => {
+    vi.useFakeTimers();
+    vi.mocked(searchStations).mockResolvedValue([
+      { station_id: "0151", name: "시청", line: "1호선", lat: 37.5657, lon: 126.9769 },
+      { station_id: "B1-28", name: "시청", line: "부산1호선", lat: 35.1797, lon: 129.0765 },
+    ]);
+    render(<ControlledAutocomplete />);
+
+    fireEvent.change(screen.getByRole("combobox", { name: "출발역" }), { target: { value: "시청" } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+
+    expect(screen.getByRole("option", { name: "시청 1호선" })).toBeVisible();
+    fireEvent.click(screen.getByRole("option", { name: "시청 부산1호선" }));
+    expect(screen.getByTestId("selected-station")).toHaveTextContent("B1-28");
+  });
+
   it("cancels and sequences stale lookups so late results cannot replace the newest query", async () => {
     vi.useFakeTimers();
     const first = deferred<Station[]>();

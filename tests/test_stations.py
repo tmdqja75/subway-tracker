@@ -1,4 +1,14 @@
-from app.stations import StationRegistry
+import json
+from collections import Counter
+from pathlib import Path
+
+import pytest
+
+from app.lines import BUSAN_LINES
+from app.stations import StationRegistry, normalize_name
+
+ROOT = Path(__file__).resolve().parent.parent
+REAL = StationRegistry.from_csv(ROOT / "data" / "stations.csv")
 
 
 def test_from_csv_exposes_line_1_label_for_gyeongwon_line_stations(tmp_path):
@@ -59,3 +69,51 @@ def test_find_prefers_exact_line_match_over_a_folded_legacy_alias(tmp_path):
 
     assert found is not None
     assert found.station_id == "0150"
+
+
+def test_every_busan_station_is_listed_once_per_line():
+    count = Counter(s.line for s in REAL.stations if s.line in BUSAN_LINES)
+    assert count == {"부산1호선": 40, "부산2호선": 43, "부산3호선": 17, "부산4호선": 14, "동해선": 23, "부산김해경전철": 21}
+
+
+def test_busan_ids_are_new_and_follow_the_line():
+    ids = [s.station_id for s in REAL.stations if s.line in BUSAN_LINES]
+    others = {s.station_id for s in REAL.stations if s.line not in BUSAN_LINES}
+    assert len(set(ids)) == len(ids) and not others & set(ids)
+    assert (REAL.get("B1-01").name, REAL.get("B102-21").name) == ("다대포해수욕장", "가야대")
+
+
+def test_busan_stations_are_in_busan():
+    assert all(34.9 < s.lat < 35.7 and 128.7 < s.lon < 129.5 for s in REAL.stations if s.line in BUSAN_LINES)
+
+
+@pytest.mark.parametrize(("a", "b"), [
+    ("괘법 르네시떼", "괘법르네시떼"), ("경성대.부경대", "경성대·부경대"), ("부산역", "부산"),
+])
+def test_names_match_across_spaces_and_dots(a, b):
+    assert normalize_name(a) == normalize_name(b)
+
+
+def test_a_line_picks_the_city():
+    assert REAL.find("시청", "1호선").lat > 37
+    assert REAL.find("시청", "부산1호선").lat < 36
+
+
+def test_every_busan_feed_station_is_in_the_list():
+    feed = json.loads((ROOT / "docs" / "api-samples" / "subway-busan-lines.json").read_text())
+    lines = {"1": "부산1호선", "2": "부산2호선", "3": "부산3호선", "4": "부산4호선", "101": "동해선", "102": "부산김해경전철"}
+    assert feed.keys() == lines.keys()
+    for line_id, answer in feed.items():
+        for stop in answer["data"]:
+            assert REAL.find(stop["stn"], lines[line_id]).line == lines[line_id]
+
+
+@pytest.mark.parametrize(("name", "asks"), [
+    ("시청", True), ("교대", True),                        # in both cities
+    ("좌천", True),                                       # two places in Busan, 30 km apart
+    ("서면", False), ("벡스코", False), ("부산역", False),  # one place, even on two lines
+    ("강남", False), ("양평", False),                      # Seoul alone never asks
+    ("없는역", False),
+])
+def test_needs_choice(name, asks):
+    assert REAL.needs_choice(name) is asks

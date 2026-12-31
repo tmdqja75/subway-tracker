@@ -192,6 +192,65 @@ describe("without trains", () => {
   });
 });
 
+describe("on a timetable line", () => {
+  const NOTE = "시간표 기준 · 실제와 다를 수 있어요";
+  const scheduled = (props = {}) => panel({ journey: journey({ leg: { ...leg, timetable: true } }), ...props });
+  const boarded = () => vi.mocked(boardCurrentJourney).mock.calls.map((call) => call.slice(0, 2));
+
+  it("offers 탑승 when every train has left, but still lets the rider pick one", async () => {
+    vi.mocked(getCurrentArrivals).mockResolvedValue(list([], [ahead("gone", "안산", 2)]));
+    const { rerender } = render(scheduled());
+    await settle();
+    expect(button("탑승")).toBeEnabled();
+    expect(chosen()).toBe("시간표에 곧 올 열차가 없어요.");
+    expect(screen.queryByRole("button", { name: "이 열차 타기" })).toBeNull();
+    expect(screen.queryByText(NOTE)).toBeNull();
+    expect(scene().trains.map((train) => [train.id, train.selected])).toEqual([["gone", false]]);
+
+    rerender(scheduled({ tappedTrain: { id: "gone", at: 1 } }));
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    fireEvent.click(button("이 열차 타기"));
+    await settle();
+    expect(boarded()).toEqual([["gone", true]]);
+  });
+
+  it("boards without a train from 탑승", async () => {
+    vi.mocked(getCurrentArrivals).mockResolvedValue(list([], [ahead("gone", "안산", 2)]));
+    render(scheduled());
+    await settle();
+    fireEvent.click(button("탑승"));
+    await settle();
+    expect(boarded()).toEqual([[null, false]]);
+  });
+
+  it("marks a scheduled train and can board without it", async () => {
+    render(scheduled());
+    await settle();
+    expect(chosen()).toBe("오이도행1정거장 전");
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    fireEvent.click(button("더 보기"));
+    fireEvent.click(button("열차 없이 탑승"));
+    await settle();
+    expect(boarded()).toEqual([[null, false]]);
+  });
+
+  it("keeps the chosen train once it leaves with the rider on it", async () => {
+    render(scheduled());
+    await settle();
+    vi.mocked(getCurrentArrivals).mockResolvedValue(list([coming("far", "사당", 1)], [ahead("near", "오이도", 1)]));
+    await wait(15_000);
+    expect(chosen()).toBe("오이도행노원 도착");
+  });
+
+  it("changes nothing on a live line", async () => {
+    render(panel());
+    await settle();
+    expect(screen.queryByText(NOTE)).toBeNull();
+    fireEvent.click(button("더 보기"));
+    expect(screen.queryByRole("button", { name: "열차 없이 탑승" })).toBeNull();
+  });
+});
+
 describe("refreshing", () => {
   it("asks again 15 seconds after each answer", async () => {
     render(panel());

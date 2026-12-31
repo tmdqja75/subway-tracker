@@ -123,9 +123,15 @@ describe("train positions", () => {
 describe("defaultTrain", () => {
   it("is the first train, preferring one that has not left", () => {
     const trains = list([arriving("coming", 3, "arrived")], [onboard("ahead", 0, "departed")]);
-    expect(defaultTrain(trains)?.trainNo).toBe("coming");
-    expect(defaultTrain(list([], [onboard("ahead", 0, "departed")]))?.trainNo).toBe("ahead");
-    expect(defaultTrain([])).toBeNull();
+    expect(defaultTrain(trains, false)?.trainNo).toBe("coming");
+    expect(defaultTrain(list([], [onboard("ahead", 0, "departed")]), false)?.trainNo).toBe("ahead");
+    expect(defaultTrain([], false)).toBeNull();
+  });
+
+  it("is never a scheduled train that has already left", () => {
+    const gone = onboard("ahead", 0, "departed");
+    expect(defaultTrain(list([], [gone]), true)).toBeNull();
+    expect(defaultTrain(list([arriving("coming", 3, "arrived")], [gone]), true)?.trainNo).toBe("coming");
   });
 });
 

@@ -1,11 +1,12 @@
 import json
+from pathlib import Path
 
 import pytest
 import respx
 from httpx import Response
 
 from app.models import Itinerary, LegStation, SubwayLeg
-from app.tmap import TRANSIT_URL, TmapNoRouteError, join_itineraries, reverse_itinerary, search_routes, search_routes_with_raw_response
+from app.tmap import TRANSIT_URL, TmapNoRouteError, _parse_itineraries, join_itineraries, reverse_itinerary, search_routes, search_routes_with_raw_response
 
 
 @pytest.mark.asyncio
@@ -413,3 +414,13 @@ async def test_search_routes_reports_a_plan_less_answer_as_no_route():
         respx.post(TRANSIT_URL).mock(return_value=Response(200, json=data))
         with pytest.raises(TmapNoRouteError):
             await search_routes("key", 127.0, 37.0, 126.0, 37.5)
+
+
+def test_busan_routes_are_parsed_with_line_keys_and_track():
+    sample = Path(__file__).resolve().parent.parent / "docs" / "api-samples" / "tmap-busan-routes.json"
+    legs = [leg for itinerary in _parse_itineraries(json.loads(sample.read_text())) for leg in itinerary.legs]
+
+    subway = {leg.route: leg for leg in legs if leg.mode == "SUBWAY"}
+
+    assert {"부산3호선", "부산김해경전철"} <= subway.keys()
+    assert all(leg.line_key == route and len(leg.shape) > len(leg.stations) for route, leg in subway.items())

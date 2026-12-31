@@ -7,7 +7,7 @@ import { ApiError, boardCurrentJourney, cancelCurrentJourney, getCurrentArrivals
 import { geometryForLiveLeg } from "../../lib/geometry";
 import { getLineColor } from "../../lib/line-colors";
 import type { MapScene } from "../../lib/map-scene";
-import { defaultTrain, earlierPath, selectableTrains, type SelectableTrain } from "../../lib/trains";
+import { defaultTrain, earlierPath, selectableTrains, type SelectableTrain, TIMETABLE_NOTE } from "../../lib/trains";
 import type {
   ActiveJourneySnapshot,
   Coordinate,
@@ -132,7 +132,7 @@ export function PickTrainPanel({
 
   const trains = useMemo(() => (arrivals ? selectableTrains(leg, arrivals) : []), [leg, arrivals]);
   const before = arrivals?.before ?? [];
-  const train = trains.find((other) => other.trainNo === selectedNo) ?? defaultTrain(trains);
+  const train = trains.find((other) => other.trainNo === selectedNo) ?? defaultTrain(trains, leg.timetable);
 
   // Hold on to the train first offered: once it leaves the platform with the
   // rider on it, the button must not switch to the next one.
@@ -201,10 +201,14 @@ export function PickTrainPanel({
             </>
           ) : (
             <span>
-              {loading ? "열차를 찾는 중" : leg.covered ? "지금은 열차 위치를 알 수 없어요." : "열차 위치가 나오지 않는 노선이에요."}
+              {loading ? "열차를 찾는 중"
+                : !leg.covered ? "열차 위치가 나오지 않는 노선이에요."
+                : leg.timetable && arrivals ? "시간표에 곧 올 열차가 없어요."
+                : "지금은 열차 위치를 알 수 없어요."}
             </span>
           )}
         </p>
+        {leg.timetable && train ? <p className="panel__note">{TIMETABLE_NOTE}</p> : null}
         {error ? <p className="panel__error" role="alert">{error}</p> : null}
         <div className="panel__actions">
           {train || loading ? (
@@ -214,12 +218,15 @@ export function PickTrainPanel({
           ) : <Button disabled={locked} onClick={() => board(null, false)}>탑승</Button>}
           <ActionMenu
             disabled={locked}
-            items={[{
-              label: "여정 취소",
-              danger: true,
-              confirm: { title: "여정을 취소할까요?", action: "취소하기" },
-              onSelect: () => void run(cancelCurrentJourney, onRefresh),
-            }]}
+            items={[
+              ...(leg.timetable && train ? [{ label: "열차 없이 탑승", onSelect: () => board(null, false) }] : []),
+              {
+                label: "여정 취소",
+                danger: true,
+                confirm: { title: "여정을 취소할까요?", action: "취소하기" },
+                onSelect: () => void run(cancelCurrentJourney, onRefresh),
+              },
+            ]}
           />
         </div>
       </div>
