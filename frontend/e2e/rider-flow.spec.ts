@@ -219,3 +219,33 @@ test("long station names never overlap on a phone", async ({ page }) => {
   expect(next.right).toBeLessThanOrEqual(390);
   await expectTidy(page);
 });
+
+test("long line names never cover the station in route results", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await open(page, { saved: [], results: [busan, uncovered] });
+  await button(page, "다른 역으로 가기").click();
+  for (const [field, text, option] of [["출발역", "상계", "상계 4호선"], ["도착역", "선릉", "선릉 2호선"]]) {
+    await page.getByRole("combobox", { name: field }).fill(text);
+    await page.getByRole("option", { name: option }).click();
+  }
+  await button(page, "경로 찾기").click();
+  await expect(button(page, /^16분 환승/)).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const routes = await page.locator(".route-row__legs").evaluateAll((all) => all.map((legs) =>
+    [...legs.children].map((row) => [...row.children].map((cell) => {
+      const text = document.createRange();
+      text.selectNodeContents(cell);
+      const box = cell.matches(".line-badge") ? cell.getBoundingClientRect() : text.getBoundingClientRect();
+      return { left: box.left, right: box.right };
+    }))));
+  expect(routes.map((legs) => legs.length)).toEqual([2, 1]);
+  for (const legs of routes) {
+    for (const [badge, station, time] of legs) {
+      expect(badge.right).toBeLessThan(station.left);
+      expect(station.right).toBeLessThan(time.left);
+      expect(station.left).toBeCloseTo(legs[0][1].left, 0);
+      expect(time.right).toBeCloseTo(legs[0][2].right, 0);
+    }
+  }
+  await expectTidy(page);
+});

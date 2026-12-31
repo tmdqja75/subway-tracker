@@ -430,15 +430,20 @@ button.station-sign__center {
 .route-row__text > :last-child {
   text-align: right;
 }
+/* One grid for the whole route, so its longest line name sets the badge column. */
 .route-row__legs {
   display: grid;
-  gap: 8px;
+  grid-template-columns: minmax(76px, max-content) 1fr auto;
+  gap: 8px 10px;
 }
 .route-row__legs > span {
   display: grid;
-  grid-template-columns: 76px 1fr auto;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: 10px;
+}
+.route-row__legs > span > :last-child {
+  text-align: right;
 }
 .route-row__legs > span > :nth-child(2) {
   color: var(--ink);
