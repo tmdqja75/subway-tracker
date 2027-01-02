@@ -6,7 +6,7 @@ from datetime import date as Date
 from datetime import time as Time
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, HTTPException, Query, Request, WebSocket
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
@@ -28,6 +28,7 @@ from .reitti import ReittiError
 from .stations import normalize_name
 from .subway_feed import (
     SubwayApiError,
+    approach_window,
     arrivals_from_snapshot,
     boarding_context_from_snapshot,
     onboard_candidates_from_snapshot,
@@ -336,10 +337,19 @@ async def start_journey(request: Request, body: StartJourneyRequest):
     return {"journey_id": j.id, "state": j.state}
 
 
+def _current_journey(app: FastAPI) -> dict:
+    snap = app.state.manager.snapshot()
+    if not snap:
+        return {"state": "idle"}
+    if approach := snap.get("approach"):
+        leg = snap["leg"]
+        approach["before"] = _earlier_stops(app, approach["before"], leg["start"], leg["line_key"])
+    return snap
+
+
 @router.get("/journeys/current")
 async def current_journey(request: Request):
-    snap = request.app.state.manager.snapshot()
-    return snap or {"state": "idle"}
+    return _current_journey(request.app)
 
 
 @router.websocket("/journeys/current/socket")
@@ -353,18 +363,22 @@ async def current_journey_socket(socket: WebSocket):
         await socket.close(1008)
         return
     await socket.accept()
-    await socket.send_json(socket.app.state.manager.snapshot() or {"state": "idle"})
+    await socket.send_json(_current_journey(socket.app))
     await socket.close()
 
 
-def _earlier_stop(request: Request, name: str, following: str, line_key: str) -> dict:
-    station = request.app.state.stations.find(name, line_key)
-    return {
-        "name": name,
-        "lat": station.lat if station else None,
-        "lon": station.lon if station else None,
-        "track": request.app.state.manager.track_between(line_key, name, following),
-    }
+def _earlier_stops(app: FastAPI, names: list[str], boarding: str, line_key: str) -> list[dict]:
+    """The stops before boarding, each with its place and the track to the next one."""
+    stops = []
+    for name, following in zip(names, [*names[1:], boarding]):
+        station = app.state.stations.find(name, line_key)
+        stops.append({
+            "name": name,
+            "lat": station.lat if station else None,
+            "lon": station.lon if station else None,
+            "track": app.state.manager.track_between(line_key, name, following),
+        })
+    return stops
 
 
 @router.get("/journeys/current/arrivals")
@@ -381,9 +395,8 @@ async def arrivals(request: Request):
     # one snapshot serves all three lists
     snapshot = await _leg_snapshot(manager, ARRIVALS_SNAPSHOT_MAX_AGE)
     trains = arrivals_from_snapshot(snapshot, leg)
-    # One stop past the farthest train, so a train between stops has track behind it.
     farthest = max((train.stations_away or 0 for train in trains), default=0)
-    before = boarding_context_from_snapshot(snapshot, leg, max(farthest + 1, 3))
+    before = boarding_context_from_snapshot(snapshot, leg, approach_window(farthest))
     return {
         "covered": True,
         "trains": [train.model_dump() for train in trains],
@@ -391,10 +404,7 @@ async def arrivals(request: Request):
             train.model_dump()
             for train in onboard_candidates_from_snapshot(snapshot, leg, now=time.time())
         ],
-        "before": [
-            _earlier_stop(request, name, following, leg.line_key)
-            for name, following in zip(before, [*before[1:], leg.start_name])
-        ],
+        "before": _earlier_stops(request.app, before, leg.start_name, leg.line_key),
     }
 
 

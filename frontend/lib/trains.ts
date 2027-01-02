@@ -7,6 +7,7 @@ import type {
   JourneyLegSnapshot,
   OnboardTrain,
   OnboardTrainStatus,
+  TrainApproach,
 } from "./types";
 
 export interface SelectableTrain {
@@ -84,6 +85,14 @@ function placeBeforeLeg(leg: JourneyLegSnapshot, before: EarlierStop[], track: n
   return { position, heading: heading ?? 0 };
 }
 
+const placeAt = (leg: JourneyLegSnapshot, before: EarlierStop[], track: number): Placed =>
+  track < 0 ? placeBeforeLeg(leg, before, track) : placeOnLeg(leg, track);
+
+/** A boarded train still on its way, exactly where it stood in the train list. */
+export function placeApproach(leg: JourneyLegSnapshot, { before, status, stops_away }: TrainApproach): Placed {
+  return placeAt(leg, before, STATUS_OFFSET[status] - stops_away);
+}
+
 function whereApproaching(train: ArrivingTrain): string {
   if (train.stations_away) {
     return `${train.stations_away}정거장 전`;
@@ -111,7 +120,7 @@ export function selectableTrains(leg: JourneyLegSnapshot, arrivals: CurrentArriv
     ahead,
     express: train.is_express,
     track,
-    ...(track < 0 ? placeBeforeLeg(leg, arrivals.before, track) : placeOnLeg(leg, track)),
+    ...placeAt(leg, arrivals.before, track),
   });
 
   const coming = arrivals.trains

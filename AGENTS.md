@@ -164,7 +164,8 @@ Panels describe what to draw as a `MapScene` (`lib/map-scene.ts`: lines, stops,
 trains, camera); `MapStage` hands it to `components/map/engine.ts`, the only file
 that touches MapLibre and three.js and the only one that converts `[lat, lon]`
 to `[lon, lat]`. `MapStage` is mounted once for the life of the app; never key
-it. The camera moves only when `scene.key` changes. Equal scenes must not
+it. The camera moves only when `scene.key` changes, or, until the rider moves
+the map, when a `fit` camera's `step` or the camera mode does. Equal scenes must not
 redraw, and the engine stops its frame loop when nothing moves. Every panel must
 work when the map fails to load. Keep the OpenFreeMap credit visible. No 3D
 buildings, and a single car per train.
@@ -175,6 +176,15 @@ Tmap shape to the next stop. Tmap has no shape there, so
 `JourneyManager.track_between` borrows it from `route_options_cache` and
 `journeys` (scanned once per line per journey); an empty `track` is drawn
 straight. Never call Tmap for it.
+
+`GET /api/journeys/current` carries `approach` (`stops_away`, `status`, `before`
+as in `/arrivals`) until the boarded train leaves the boarding station. It comes
+from the tracker's own snapshots through `approach_from_snapshot`, and
+`placeApproach` draws it where the train list did. It is display only: `train`
+stays `before_leg` at the boarding station, and points, alarms and the timer
+fallback must not read `approach`. With no `approach`, draw no car rather than
+one at the station. `stops[].pulse` marks where the rider waits; the ring is HTML
+animated by CSS, never by the engine's frame loop.
 
 ## Core flow (read journey.py first for anything tracking-related)
 

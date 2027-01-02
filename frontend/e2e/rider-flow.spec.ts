@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import {
-  busan, commute, direct, journey, longNames, mockApi, type MockApi, riding, saved, serve, uncovered, waitingAtLeg,
+  busan, commute, direct, journey, longNames, mockApi, type MockApi, onItsWay, riding, saved, serve, uncovered, waitingAtLeg,
 } from "./fixtures";
 
 let api: MockApi;
@@ -92,6 +92,41 @@ test("choosing a train on the map", async ({ page }) => {
   await open(page, { current: journey(direct, "awaiting_board") });
   await page.locator(".map-train", { hasText: "사당행" }).first().click();
   await expect(page.getByTestId("chosen-train")).toContainText("사당행");
+});
+
+test("the station pulses until the boarded train pulls in", async ({ page }) => {
+  await open(page, { current: journey(direct, "awaiting_board") });
+  const pulse = page.locator(".map-pulse");
+  const wayBack = button(page, "내 열차로 돌아가기");
+  await expect(pulse).toHaveCSS("visibility", "visible");
+  await button(page, "상계").click();
+  const row = page.getByRole("listitem").filter({ hasText: /^상계$/ });
+  expect(await row.evaluate((item) => getComputedStyle(item, "::after").animationName)).toBe("stop-pulse");
+
+  api.current = onItsWay(2, "arrived");
+  await page.reload();
+  await expect(page.getByText("열차를 기다리는 중")).toBeVisible();
+  await expect(pulse).toHaveCSS("visibility", "visible");
+  await expect(wayBack).toHaveCount(0);
+  const x = page.viewportSize()!.width - 120; // clear of the panel on a wide screen
+  await page.mouse.move(x, 260);
+  await page.mouse.down();
+  await page.mouse.move(x + 60, 300, { steps: 4 });
+  await page.mouse.up();
+  await expectTidy(page);
+  await wayBack.click();
+  await expect(wayBack).toHaveCount(0);
+
+  api.current = { ...onItsWay(0, "arrived"), train: { ...riding(direct, 0).train!, status: "arrived" } };
+  await expect(pulse).toHaveCount(0, { timeout: 10_000 });
+});
+
+test("the station ring stays still with reduced motion", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page, { current: journey(direct, "awaiting_board") });
+  const pulse = page.locator(".map-pulse");
+  await expect(pulse).toHaveCSS("visibility", "visible");
+  expect(await pulse.evaluate((ring) => getComputedStyle(ring, "::before").animationName)).toBe("none");
 });
 
 test("the ride works when the map can't draw", async ({ page }) => {

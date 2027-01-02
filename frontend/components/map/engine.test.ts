@@ -211,6 +211,51 @@ describe("createMapEngine", () => {
     expect(moves(map)).toBe(moved + 1);
   });
 
+  it("frames the points again at each step, until the rider moves the map", () => {
+    const { engine, map } = start();
+    map.fire("style.load");
+    const at = (step: number): MapScene => ({
+      ...fitScene("ride"), camera: { mode: "fit", points: [[37.5, 127], [37.5, 127 + step / 100]], step },
+    });
+    engine.setScene(at(3));
+    const moved = moves(map);
+    engine.setScene({ ...at(3), trains: [] });
+    expect(moves(map)).toBe(moved);
+    engine.setScene(at(2));
+    expect(moves(map)).toBe(moved + 1);
+
+    drag(map);
+    engine.setScene(at(1));
+    engine.setScene(followScene(127.01)); // the train pulls in
+    expect(moves(map)).toBe(moved + 1);
+    engine.recenter();
+    expect(map.easeTo).toHaveBeenLastCalledWith(expect.objectContaining({ zoom: 15.75 }));
+  });
+
+  it("moves in on the train when it pulls in", () => {
+    const { engine, map } = start();
+    map.fire("style.load");
+    engine.setScene(fitScene("ride"));
+    engine.setScene(followScene(127.01));
+    expect(map.easeTo).toHaveBeenLastCalledWith(expect.objectContaining({ zoom: 15.75, duration: 900 }));
+  });
+
+  it("pulses at the rider's stop without keeping the map drawing", () => {
+    const { engine, map } = start();
+    map.fire("style.load");
+    const scene = fitScene();
+    engine.setScene({ ...scene, stops: [{ ...scene.stops[0], pulse: true }] });
+    map.render();
+    const ring = () => map.canvasContainer.querySelector<HTMLElement>(".map-pulse");
+    expect(ring()!.style.transform).toBe("translate(200px, 200px)");
+    map.triggerRepaint.mockClear();
+    map.render();
+    expect(map.triggerRepaint).not.toHaveBeenCalled();
+
+    engine.setScene(scene);
+    expect(ring()).toBeNull();
+  });
+
   it("follows the train until a drag, then waits for recenter", () => {
     const { engine, map } = start();
     map.fire("style.load");

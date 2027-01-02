@@ -100,6 +100,7 @@ export const activeJourneySnapshot = {
   },
   summary: itinerary.summary,
   train: trainStatus,
+  approach: null,
   tracking_mode: "realtime",
   history_estimated: false,
   ended_early: false,

@@ -618,3 +618,48 @@ def test_loop_line_does_not_list_branch_trains():
     trains = arrivals_from_snapshot(_line_2(behind=12, branch=45), _leg("2호선", "역10", "역9"))
 
     assert [t.train_no for t in trains] == ["dn-behind"]
+
+
+def _approach(snapshot, leg, train_no):
+    found = subway_feed.approach_from_snapshot(snapshot, leg, train_no)
+    return found and (found.stops_away, found.status, found.before)
+
+
+@pytest.mark.parametrize(("at", "raw", "expected"), [
+    ("A", "출발", (4, "departed", ["A", "b", "c", "D"])),  # the line starts here: no stop behind it
+    ("c", "도착", (2, "arrived", ["b", "c", "D"])),
+    ("e", "접근", (0, "approaching", ["b", "c", "D"])),
+    ("e", "도착", (0, "arrived", ["b", "c", "D"])),
+    ("e", "출발", None),  # left boarding
+    ("f", "도착", None),
+])
+def test_approach_places_a_train_until_it_leaves_boarding(at, raw, expected):
+    assert _approach(_train_at(at, raw), _leg("4호선", "e", "f", "G"), "1") == expected
+
+
+def test_approach_counts_every_station_an_express_passes():
+    snapshot = _train_at("b")
+    assert _approach(snapshot, _leg("9호선", "D", "G"), "1") == (2, "arrived", ["A", "b", "c"])
+    assert _approach(snapshot, _leg("9호선", "D", "G"), "other") is None
+
+
+def test_approach_on_the_loop_line_crosses_its_seam():
+    snapshot = _line_2(behind=41, ahead=5)
+    leg = _leg("2호선", "역1", "역2")
+    assert _approach(snapshot, leg, "behind") == (3, "arrived", ["역40", "역41", "역42", "역0"])
+    assert _approach(snapshot, leg, "ahead") is None
+
+
+@pytest.mark.parametrize(("at", "raw", "leg_index", "stops_away"), [
+    ("c", "도착", None, 2), ("e", "접근", 0, 0), ("e", "출발", 0, None), ("f", "도착", 1, None),
+])
+async def test_locate_train_says_how_far_off_boarding_it_is(monkeypatch, at, raw, leg_index, stops_away):
+    async def fake(*_):
+        return _train_at(at, raw)
+
+    monkeypatch.setattr(subway_feed, "fetch_line_snapshot", fake)
+
+    found = await subway_feed.locate_train("", _leg("4호선", "e", "f", "G"), "1")
+
+    assert found.leg_index == leg_index
+    assert (found.approach and found.approach.stops_away) == stops_away

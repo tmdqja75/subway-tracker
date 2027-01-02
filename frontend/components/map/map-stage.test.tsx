@@ -84,6 +84,11 @@ describe("MapStage", () => {
     act(() => options().onFollowChange(true));
     expect(button()).toBeNull();
 
+    // a train on its way can be found again too
+    act(() => options().onFollowChange(false));
+    view.rerender(stage({ scene: { ...scene("ride"), camera: { mode: "fit", points: [], step: 2 } } }));
+    expect(button()).not.toBeNull();
+
     // nothing to go back to when the map shows a whole route
     act(() => options().onFollowChange(false));
     view.rerender(stage());

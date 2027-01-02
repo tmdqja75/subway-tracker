@@ -16,28 +16,59 @@ import {
   traveledPathForLiveTrain,
 } from "../../lib/geometry";
 import { getLineColor } from "../../lib/line-colors";
-import type { MapScene } from "../../lib/map-scene";
+import { type MapScene, platformOverview } from "../../lib/map-scene";
 import { isEstimated, isWaitingForTrain, minutesLeft, rideSign } from "../../lib/ride";
-import { TIMETABLE_NOTE } from "../../lib/trains";
-import type { OnTrainJourney, TrainStatus } from "../../lib/types";
+import { placeApproach, TIMETABLE_NOTE } from "../../lib/trains";
+import type { Coordinate, OnTrainJourney, TrainStatus } from "../../lib/types";
 import { ActionMenu, type ActionMenuItem } from "../ui/action-menu";
 import { Button } from "../ui/button";
 import { LineDiagram } from "../ui/line-diagram";
 import { StationSign } from "../ui/station-sign";
 
 const CAR = "ride";
+const NEXT_STOPS = 3; // in view while nobody knows where the train is
+
+/** The chosen train has yet to pull in, or hasn't been found. */
+function isOnItsWay({ tracking_mode, train, approach }: OnTrainJourney): boolean {
+  if (tracking_mode !== "realtime") {
+    return false;
+  }
+  return approach
+    ? approach.stops_away > 0 || approach.status !== "arrived"
+    : !train || train.status === "before_leg";
+}
+
+function approachScene(journey: OnTrainJourney): Omit<MapScene, "key"> {
+  const { leg, approach } = journey;
+  const car = approach && placeApproach(leg, approach);
+  const stops = leg.stations.map((stop): Coordinate => [stop.lat, stop.lon]);
+  return {
+    ...platformOverview(leg, approach?.before ?? [], isWaitingForTrain(journey)),
+    trains: car ? [{ id: CAR, ...car, color: getLineColor(leg.line_key), label: null, selected: true, quiet: false }] : [],
+    camera: {
+      mode: "fit",
+      points: car ? [stops[0], car.position] : stops.slice(0, NEXT_STOPS + 1),
+      step: approach?.stops_away ?? null,
+    },
+  };
+}
 
 export function rideScene(journey: OnTrainJourney): MapScene {
   const { leg, train } = journey;
+  // One key for the whole ride: a rider who moved the map keeps their view when the train pulls in.
+  const key = `ride:${journey.journey_id}:${journey.leg_idx}`;
+  if (isOnItsWay(journey)) {
+    return { key, ...approachScene(journey) };
+  }
   const color = getLineColor(leg.line_key);
   const { centerIndex } = rideSign(leg, train);
   const boarding = leg.stations[0];
-  // Until the train is located, the car waits at boarding.
+  // Without a live position the ride starts at boarding.
   const at: TrainStatus = train ?? {
     train_no: "", station_name: "", updated_at: 0, station_index: 0, status: "arrived", lat: boarding.lat, lon: boarding.lon,
   };
   return {
-    key: `ride:${journey.journey_id}:${journey.leg_idx}`,
+    key,
     lines: [
       { id: "route", path: geometryForLiveLeg(leg), color },
       { id: "covered", path: traveledPathForLiveTrain(leg, train), color: "passed" },

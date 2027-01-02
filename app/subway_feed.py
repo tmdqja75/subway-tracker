@@ -233,10 +233,20 @@ _STATUS_BY_RAW = {"접근": "approaching", "도착": "arrived", "출발": "depar
 
 
 @dataclass
+class TrainApproach:
+    """Where a train is that has yet to leave the boarding station."""
+
+    stops_away: int
+    status: str  # "approaching" | "arrived" | "departed"
+    before: list[str]  # stops before boarding, farthest to nearest, reaching past the train
+
+
+@dataclass
 class LegTrainStatus:
     leg_index: int | None  # None: on this line, but not resolvable within the leg's span
     status: str  # "approaching" | "arrived" | "departed"
     station_name: str
+    approach: TrainApproach | None = None
 
 
 def _flatten(snapshot: list[StationSnapshot]) -> dict[str, tuple[int, TrainEntry]]:
@@ -260,6 +270,7 @@ async def locate_train(base_url: str, leg: SubwayLeg, train_no: str) -> LegTrain
     raw_idx, entry = found
     status = _STATUS_BY_RAW.get(entry.status, "approaching")
 
+    approach = approach_from_snapshot(snapshot, leg, train_no)
     indices = _leg_station_indices(snapshot, leg)
     direction = _leg_direction(leg.line_key or "", indices)
     boarding_idx = indices[0] if indices else None
@@ -271,13 +282,18 @@ async def locate_train(base_url: str, leg: SubwayLeg, train_no: str) -> LegTrain
     position = None if hops is None else _to_leg_position(offsets, hops, status)
     if position is None:
         # Not reached boarding yet, or already past the leg's final station.
-        return LegTrainStatus(leg_index=None, status=status, station_name=snapshot[raw_idx].name)
+        return LegTrainStatus(
+            leg_index=None, status=status, station_name=snapshot[raw_idx].name, approach=approach,
+        )
     leg_index, leg_status = position
     # At a planned stop keep the feed's spelling; at a skipped one name the stop it left.
     station_name = (
         snapshot[raw_idx].name if offsets[leg_index] == hops else leg.stations[leg_index].name
     )
-    return LegTrainStatus(leg_index=leg_index, status=leg_status, station_name=station_name)
+    return LegTrainStatus(
+        leg_index=leg_index, status=leg_status, station_name=station_name,
+        approach=approach if leg_index == 0 else None,
+    )
 
 
 def boarding_context_from_snapshot(
@@ -374,6 +390,26 @@ def arrivals_from_snapshot(
         )
         for distance, entry, turnback in ranked
     ]
+
+
+def approach_window(stops_away: int) -> int:
+    """Stops to show before boarding: one past the train, so it has track behind it."""
+    return max(stops_away + 1, 3)
+
+
+def approach_from_snapshot(
+    snapshot: list[StationSnapshot], leg: SubwayLeg, train_no: str,
+) -> TrainApproach | None:
+    """One train from `arrivals_from_snapshot`, or None once it has left boarding."""
+    train = next((t for t in arrivals_from_snapshot(snapshot, leg) if t.train_no == train_no), None)
+    if train is None:
+        return None
+    stops_away = train.stations_away or 0
+    return TrainApproach(
+        stops_away=stops_away,
+        status=train.status,
+        before=boarding_context_from_snapshot(snapshot, leg, approach_window(stops_away)),
+    )
 
 
 def onboard_candidates_from_snapshot(
