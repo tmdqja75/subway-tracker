@@ -276,6 +276,10 @@ persist outside the container.
   to choose.
 - Before boarding, the map shows every train you could take where it is now,
   including ones that just left. Tap a train, or the station name for a list.
+  Your own station pulses on both.
+- After **이 열차 타기**, the map keeps showing where that train is. It frames the
+  train and your station, closes in at each stop, and follows the train once it
+  arrives. If you move the map, it stays put until you tap the arrow button.
 - While riding, one train car marks your position. Tap the station name in the
   middle of the sign to show or hide all the stops.
 - **설정** also has the alarm, light or dark theme, and tilted or flat map. The
@@ -291,6 +295,8 @@ persist outside the container.
   (interpolated points are marked lower-accuracy for Reitti).
 - The train list keeps the feed's station-relative state: an arrived train sits
   on its station, an approaching one just before it, a departed one just after.
+  The map places a boarded train the same way until it leaves your station, so
+  its place between stops is an estimate. Nothing is recorded from that part.
 - The line on the map is Tmap's real track. Tmap describes only the stretch you
   ride, so the track before your boarding station comes from routes you searched
   or rode earlier. Where no saved route passes, that part is drawn straight.

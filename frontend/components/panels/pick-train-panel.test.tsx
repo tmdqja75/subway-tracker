@@ -318,6 +318,7 @@ describe("pickTrainScene", () => {
   it("names boarding only, and leaves out earlier stops with no known place", () => {
     const { stops, lines } = pickTrainScene(leg, trains, "near", [{ name: "오남", lat: null, lon: null }, ...before.slice(1)]);
     expect(stops.filter((stop) => stop.label).map((stop) => [stop.name, stop.size])).toEqual([["상계", "large"]]);
+    expect(stops.filter((stop) => stop.pulse).map((stop) => stop.name)).toEqual(["상계"]);
     expect(stops.map((stop) => stop.name)).toEqual(["진접", "별내별가람", "불암산", "상계", "노원", "창동", "쌍문"]);
     expect(lines.map((line) => line.color)).toEqual(["#00A4E3", "#00A4E3"]);
   });

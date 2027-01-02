@@ -2539,3 +2539,102 @@ async def test_boarding_a_scheduled_train_that_has_just_left(ending, monkeypatch
 async def test_the_snapshot_says_which_legs_run_on_a_timetable(manager, line_key, timetable):
     await manager.start_journey(_gimhae_itinerary(line_key))
     assert manager.snapshot()["leg"]["timetable"] is timetable
+
+
+def _line3_from_afar(train_at: str, status: str = "도착") -> list[StationSnapshot]:
+    return [
+        StationSnapshot(
+            name=name, up=[],
+            dn=[TrainEntry(status=status, kind="일반", dest="도곡", no="3001")] if name == train_at else [],
+        )
+        for name in ("신사", "교대", "남부터미널", "양재", "매봉", "도곡")
+    ]
+
+
+@pytest.fixture
+def approach_manager(manager, monkeypatch):
+    """A manager whose feed is set by hand: `feed` is a snapshot, or None for an outage."""
+    manager.feed = _line3_from_afar("교대")
+
+    async def fetch(base_url, line_id):
+        if manager.feed is None:
+            raise SubwayApiError("down")
+        return manager.feed
+
+    monkeypatch.setattr(manager, "_start_tracker", lambda: None)
+    monkeypatch.setattr(journey_mod, "fetch_line_snapshot", fetch)
+    monkeypatch.setattr("app.subway_feed.fetch_line_snapshot", fetch)
+    return manager
+
+
+def _stops_away(manager) -> tuple[int, str] | None:
+    approach = manager.snapshot()["approach"]
+    return approach and (approach["stops_away"], approach["status"])
+
+
+async def test_snapshot_says_where_the_boarded_train_is_until_it_leaves(approach_manager):
+    manager = approach_manager
+    j = await manager.start_journey(make_itinerary())
+    await manager.leg_snapshot(max_age=0)
+    assert _stops_away(manager) is None
+
+    await manager.board("3001")
+    assert manager.snapshot()["train"] is None
+    assert manager.snapshot()["approach"] == {
+        "stops_away": 2, "status": "arrived", "before": ["신사", "교대", "남부터미널"],
+    }
+
+    seen = []
+    for at, status in (("남부터미널", "출발"), ("양재", "접근"), ("양재", "도착"), ("양재", "출발")):
+        manager.feed = _line3_from_afar(at, status)
+        await manager._tick(j)
+        seen.append(_stops_away(manager))
+    assert seen == [(1, "departed"), (0, "approaching"), (0, "arrived"), None]
+
+
+async def test_approach_holds_while_the_feed_is_silent_then_gives_way_to_the_timer(approach_manager, monkeypatch):
+    manager = approach_manager
+    clock = _clock(monkeypatch, 1_000_000.0)
+    j = await manager.start_journey(make_itinerary())
+    await manager.leg_snapshot(max_age=0)
+    await manager.board("3001")
+    manager.feed = None
+    await manager._tick(j)
+    assert _stops_away(manager) == (2, "arrived")
+    clock.now += 91
+    await manager._tick(j)
+    assert j.tracking_mode == "timer"
+    assert _stops_away(manager) is None
+
+
+async def test_approach_is_forgotten_with_the_train(approach_manager):
+    manager = approach_manager
+    await manager.start_journey(make_itinerary())
+    await manager.leg_snapshot(max_age=0)
+    await manager.board("3001")
+    await manager.missed_train()
+    assert _stops_away(manager) is None
+    await manager.board(None)
+    assert _stops_away(manager) is None
+
+
+async def test_approach_never_changes_what_is_recorded(approach_manager, monkeypatch):
+    manager = approach_manager
+
+    async def ride() -> list[tuple]:
+        clock = _clock(monkeypatch, 1_000_000.0)
+        manager.feed = _line3_from_afar("교대")
+        j = await manager.start_journey(make_itinerary())
+        await manager.leg_snapshot(max_age=0)
+        await manager.board("3001")
+        for at, status in (("교대", "도착"), ("남부터미널", "도착"), ("양재", "접근"), ("양재", "출발"), ("매봉", "도착")):
+            clock.now += 60
+            manager.feed = _line3_from_afar(at, status)
+            await manager._tick(j)
+        return [(p.lat, p.lon, p.ts, p.estimated) for p in manager.db.get_points(j.id)]
+
+    recorded = await ride()
+    assert recorded[0][:3] == (37.4837, 127.0354, 1_000_000)
+    monkeypatch.setattr(journey_mod, "approach_from_snapshot", lambda *_: None)
+    monkeypatch.setattr("app.subway_feed.approach_from_snapshot", lambda *_: None)
+    assert await ride() == recorded

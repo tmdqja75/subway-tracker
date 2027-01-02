@@ -16,6 +16,7 @@ import logging
 import math
 import time
 from collections import deque
+from dataclasses import asdict
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -27,7 +28,15 @@ from .notifications import NotificationSender
 from .platform_history import infer_station_events, merge_event_times
 from .reitti import ReittiError, commit_workbench_patch, push_points
 from .stations import normalize_name
-from .subway_feed import LegTrainStatus, StationSnapshot, SubwayApiError, fetch_line_snapshot, locate_train
+from .subway_feed import (
+    LegTrainStatus,
+    StationSnapshot,
+    SubwayApiError,
+    TrainApproach,
+    approach_from_snapshot,
+    fetch_line_snapshot,
+    locate_train,
+)
 
 log = logging.getLogger(__name__)
 
@@ -196,6 +205,8 @@ class ActiveJourney:
         self.missing_since: float | None = None
         self.next_seoul_poll_at = 0.0
         self.last_status: TrainStatus | None = None
+        # where the boarded train is until it leaves the boarding station; display only
+        self.approach: TrainApproach | None = None
         self.error: str | None = None
         self.error_reason: str | None = None
         self.error_sent_points: int | None = None
@@ -223,6 +234,7 @@ class ActiveJourney:
         self.lost_polls = 0
         self.missing_since = None
         self.next_seoul_poll_at = 0.0
+        self.approach = None
         self.logged_idx = 0
         self.last_arrival_time = time.time()
         self.shape_idx = _station_shape_indices(self.leg)
@@ -408,6 +420,7 @@ class JourneyManager:
         if j.state != JourneyState.AWAITING_BOARD:
             raise ValueError(f"cannot board in state {j.state}")
         self._stop_platform_watch()
+        newest = j.platform_snapshots[-1][1] if j.platform_snapshots else []
         j.platform_snapshots.clear()
         now = time.time()
         self._forget_earlier_boarding(j)
@@ -421,6 +434,8 @@ class JourneyManager:
         j.transfer_sent_points = None
         j.transfer_total_points = None
         j.prepare_leg()
+        if j.tracking_mode == "realtime":
+            j.approach = approach_from_snapshot(newest, j.leg, train_no)
         log.info("journey %s: boarded train_no=%s mode=%s leg=%s", j.id, train_no, j.tracking_mode, j.leg_idx)
         # user is standing on the platform: log the boarding station now
         start = j.leg.stations[0]
@@ -1096,6 +1111,7 @@ class JourneyManager:
         done = (idx + fraction) / max(len(j.leg.stations) - 1, 1)
         j.leg_started_at = int(now - max(j.leg.section_time, 60) * done)
         j.tracking_mode = "timer"
+        j.approach = None
         j.missing_since = None
         self.db.update_journey(j.id, tracking_mode="timer", leg_started_at=j.leg_started_at)
 
@@ -1134,6 +1150,7 @@ class JourneyManager:
             log.debug("journey %s: train_no=%s not found on line=%s", j.id, j.train_no, j.leg.line_key)
             return False
 
+        j.approach = result.approach
         if result.leg_index is None:
             # Train hasn't reached our boarding station yet (user waiting on
             # the platform) — or it already ran past the whole leg.
@@ -1592,6 +1609,7 @@ class JourneyManager:
             },
             "summary": j.itinerary.summary,
             "train": j.last_status.model_dump() if j.last_status else None,
+            "approach": asdict(j.approach) if j.approach and j.state == JourneyState.ON_TRAIN else None,
             "tracking_mode": j.tracking_mode,
             "history_estimated": j.history_estimated,
             "ended_early": j.ended_early,

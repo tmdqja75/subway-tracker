@@ -270,6 +270,25 @@ button.station-sign__center {
   border-color: var(--on-line);
   box-shadow: none;
 }
+.pick-stops .line-diagram li[data-state="current"]::after {
+  content: "";
+  position: absolute;
+  left: 14px;
+  width: 22px;
+  height: 22px;
+  border: 2px solid var(--on-line);
+  border-radius: 50%;
+  animation: stop-pulse 2s ease-out infinite;
+}
+@keyframes stop-pulse {
+  from { transform: scale(0.7); opacity: 1; }
+  to { transform: scale(1.8); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pick-stops .line-diagram li[data-state="current"]::after {
+    animation: none;
+  }
+}
 
 .line-bar {
   display: flex;

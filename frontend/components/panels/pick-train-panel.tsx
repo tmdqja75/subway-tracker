@@ -4,10 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 
 import { riderMessage, useLockedAction } from "../../hooks/use-locked-action";
 import { ApiError, boardCurrentJourney, cancelCurrentJourney, getCurrentArrivals } from "../../lib/api";
-import { geometryForLiveLeg } from "../../lib/geometry";
 import { getLineColor } from "../../lib/line-colors";
-import type { MapScene } from "../../lib/map-scene";
-import { defaultTrain, earlierPath, selectableTrains, type SelectableTrain, TIMETABLE_NOTE } from "../../lib/trains";
+import { type MapScene, platformOverview } from "../../lib/map-scene";
+import { defaultTrain, selectableTrains, type SelectableTrain, TIMETABLE_NOTE } from "../../lib/trains";
 import type {
   ActiveJourneySnapshot,
   Coordinate,
@@ -31,28 +30,12 @@ export function pickTrainScene(
   before: EarlierStop[],
 ): MapScene {
   const color = getLineColor(leg.line_key);
-  const stops = leg.stations.map((stop) => ({ name: stop.name, position: [stop.lat, stop.lon] as Coordinate }));
+  const stops = leg.stations.map((stop): Coordinate => [stop.lat, stop.lon]);
   const shown = trains.filter((train) => train.trainNo === selectedNo || Math.abs(train.track) <= NEARBY_STOPS);
   return {
     // Trains move and come and go without moving the camera; the first list does.
     key: `pick:${leg.start}:${leg.end}${trains.length ? "" : ":empty"}`,
-    lines: [
-      { id: "before", path: earlierPath(leg, before), color },
-      { id: "route", path: geometryForLiveLeg(leg), color },
-    ],
-    stops: [
-      ...before.flatMap((stop, index) => stop.lat === null || stop.lon === null ? [] : [{
-        id: `before-${index - before.length}`,
-        name: stop.name,
-        position: [stop.lat, stop.lon] as Coordinate,
-        color,
-        size: "small" as const,
-        label: false,
-      }]),
-      ...stops.map((stop, index) => ({
-        ...stop, id: String(index), color, size: index === 0 ? "large" as const : "small" as const, label: index === 0,
-      })),
-    ],
+    ...platformOverview(leg, before),
     trains: trains.map((train) => ({
       id: train.trainNo,
       position: train.position,
@@ -65,8 +48,8 @@ export function pickTrainScene(
     camera: {
       mode: "fit",
       points: trains.length
-        ? [stops[0].position, ...shown.map((train) => train.position)]
-        : stops.slice(0, NEARBY_STOPS + 1).map((stop) => stop.position),
+        ? [stops[0], ...shown.map((train) => train.position)]
+        : stops.slice(0, NEARBY_STOPS + 1),
     },
   };
 }

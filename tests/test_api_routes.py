@@ -1126,3 +1126,24 @@ def test_a_picked_station_is_never_questioned(tmp_path, monkeypatch):
 
     assert response.status_code == 200
     assert searches == [(35.1797, 35.1577)]
+
+
+def test_current_journey_places_the_stops_a_boarded_train_still_has_to_pass(tmp_path):
+    app = _line_4_app(tmp_path, "강남")
+    app.state.manager = SimpleNamespace(
+        track_between=lambda line_key, a, b: [a, b],
+        snapshot=lambda: {
+            "state": "on_train", "leg": {"start": "S7", "line_key": "4호선"},
+            "approach": {"stops_away": 1, "status": "arrived", "before": ["S5", "강남"]},
+        },
+    )
+    client = TestClient(app)
+
+    body = client.get("/api/journeys/current").json()
+
+    assert body["approach"] == {"stops_away": 1, "status": "arrived", "before": [
+        {"name": "S5", "lat": None, "lon": None, "track": ["S5", "강남"]},
+        {"name": "강남", "lat": 37.4980, "lon": 127.0277, "track": ["강남", "S7"]},
+    ]}
+    with client.websocket_connect("/api/journeys/current/socket", headers={"origin": "http://testserver"}) as socket:
+        assert socket.receive_json() == body

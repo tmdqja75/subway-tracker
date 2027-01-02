@@ -7,8 +7,9 @@ import {
   markCurrentJourneyMissed,
   stopAndSendCurrentJourney,
 } from "../../lib/api";
-import type { Coordinate, OnTrainJourney, TrainStatus } from "../../lib/types";
-import { activeJourneySnapshot } from "../../test/fixtures";
+import type { Coordinate, OnTrainJourney, TrainApproach, TrainStatus } from "../../lib/types";
+import { activeJourneySnapshot, arrivingTrain } from "../../test/fixtures";
+import { selectableTrains } from "../../lib/trains";
 import { RidePanel, rideScene } from "./ride-panel";
 
 vi.mock("../../lib/api", async (original) => ({
@@ -186,12 +187,49 @@ describe("rideScene", () => {
     ]);
   });
 
-  it("keeps the car at boarding until the train is located", () => {
-    for (const waiting of [null, train("before_leg", null)]) {
-      const scene = rideScene(journey({ train: waiting }));
-      expect(scene.trains[0].position).toEqual([37, 127]);
-      expect(scene.lines[1].path).toEqual([]);
+  const before = ["별내별가람", "불암산"].map((name, i) => ({ name, lat: 37, lon: 125 + i }));
+  const onItsWay = (stops_away: number, status: TrainApproach["status"], at = train("before_leg", null)) =>
+    rideScene(journey({ train: at, approach: { stops_away, status, before } }));
+  const pulsing = (scene: ReturnType<typeof rideScene>) => scene.stops.filter((stop) => stop.pulse).map((stop) => stop.name);
+
+  it("shows the boarded train where the train list had it, with the station pulsing", () => {
+    for (const [away, status] of [[2, "departed"], [1, "arrived"], [0, "approaching"]] as const) {
+      const { trains: [car], camera, ...scene } = onItsWay(away, status);
+      const [listed] = selectableTrains(leg, {
+        covered: true, already_onboard: [], before, trains: [{ ...arrivingTrain, status, stations_away: away }],
+      });
+      expect(car).toMatchObject({ position: listed.position, heading: listed.heading });
+      expect(car.position[1]).toBeLessThan(127);
+      expect(camera).toEqual({ mode: "fit", points: [[37, 127], car.position], step: away });
+      expect(pulsing({ ...scene, trains: [car], camera })).toEqual(["상계"]);
+      expect(scene.lines[0].path[0]).toEqual([37, 125]);
     }
+  });
+
+  it("follows the train once it stands at boarding, keeping the key", () => {
+    const arrived = onItsWay(0, "arrived", train("arrived", 0));
+    expect(arrived.trains[0].position).toEqual([37, 127]);
+    expect(arrived.camera.mode).toBe("follow");
+    expect(pulsing(arrived)).toEqual([]);
+    expect(arrived.key).toBe(onItsWay(2, "departed").key);
+  });
+
+  it("draws no train while nobody knows where it is", () => {
+    for (const unknown of [null, train("before_leg", null)]) {
+      const scene = rideScene(journey({ train: unknown }));
+      expect(scene.trains).toEqual([]);
+      expect(scene.camera).toEqual({ mode: "fit", points: leg.shape, step: null });
+      expect(pulsing(scene)).toEqual(["상계"]);
+    }
+    // already on board when the server restarted
+    expect(pulsing(rideScene(journey({ train: null, history_estimated: true })))).toEqual([]);
+  });
+
+  it("starts a ride without live data at boarding", () => {
+    const scene = rideScene(journey({ train: null, tracking_mode: "timer" }));
+    expect(scene.trains[0].position).toEqual([37, 127]);
+    expect(scene.camera.mode).toBe("follow");
+    expect(pulsing(scene)).toEqual([]);
   });
 
   it("keeps its key while the train moves and changes it with the ride", () => {

@@ -88,6 +88,7 @@ export function journey(itinerary: Itinerary, state: State, change: Partial<Acti
     leg: onLeg(legs[0]),
     summary: [],
     train: null,
+    approach: null,
     tracking_mode: null,
     history_estimated: false,
     ended_early: false,
@@ -126,6 +127,11 @@ const ahead = (train_no: string, terminus: string, station_index: number, status
   train_no, terminus, station_index, status, line_name: "4호선", direction_label: "", station_name: line4[station_index][0],
   observed_at: 0, matches_direction: true, is_express: false,
 });
+
+/** Boarded, with the train `stops_away` from the first stop. */
+export function onItsWay(stops_away: number, status: ArrivingTrain["status"]): ActiveJourneySnapshot {
+  return journey(direct, "on_train", { tracking_mode: "realtime", approach: { stops_away, status, before } });
+}
 
 export const trains = {
   coming: [coming("4101", "오이도", 0, "approaching"), coming("4102", "사당", 2, "arrived")],

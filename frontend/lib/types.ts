@@ -109,6 +109,14 @@ export interface TrainStatus {
   updated_at: number;
 }
 
+/** Where the boarded train is until it leaves the boarding stop. */
+export interface TrainApproach {
+  stops_away: number;
+  status: ArrivingTrain["status"];
+  /** Stops before boarding, farthest to nearest, reaching past the train. */
+  before: EarlierStop[];
+}
+
 export type JourneyState =
   | "awaiting_board"
   | "on_train"
@@ -173,6 +181,7 @@ interface ActiveJourneySnapshotBase {
   leg: JourneyLegSnapshot;
   summary: string[];
   train: TrainStatus | null;
+  approach: TrainApproach | null;
   tracking_mode: TrackingMode | null;
   history_estimated: boolean;
   /** The rider stopped before the planned end. */

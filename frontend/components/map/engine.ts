@@ -66,6 +66,7 @@ interface Car {
 }
 
 const toLngLat = ([lat, lon]: Coordinate): [number, number] => [lon, lat];
+const stepOf = ({ camera }: MapScene) => (camera.mode === "fit" ? camera.step : undefined);
 const clamp = (value: number) => Math.min(Math.max(value, 0), 1);
 
 function poseAt(car: Car, now: number): Pose {
@@ -256,6 +257,7 @@ function buildEngine(container: HTMLElement, options: MapEngineOptions): MapEngi
   const labelRoot = document.createElement("div");
   labelRoot.className = "map-labels";
   map.getCanvasContainer().append(labelRoot);
+  const pulses = new Map<string, HTMLElement>(); // animated by CSS, so the map itself can rest
   const labels = new Map<string, { element: HTMLElement; box: Omit<LabelBox, "x" | "y">; extra: number; trainId?: string }>();
 
   function syncLabels({ stops, trains }: MapScene) {
@@ -307,6 +309,26 @@ function buildEngine(container: HTMLElement, options: MapEngineOptions): MapEngi
     }
   }
 
+  function syncPulses({ stops }: MapScene) {
+    const wanted = stops.filter((stop) => stop.pulse);
+    for (const [id, element] of pulses) {
+      if (!wanted.some((stop) => stop.id === id)) {
+        element.remove();
+        pulses.delete(id);
+      }
+    }
+    for (const { id, color } of wanted) {
+      let element = pulses.get(id);
+      if (!element) {
+        element = document.createElement("span");
+        element.className = "map-pulse";
+        labelRoot.prepend(element); // under the names
+        pulses.set(id, element);
+      }
+      element.style.setProperty("--line", color);
+    }
+  }
+
   /** Where a coordinate is on screen, or null when it is behind the tilted camera. */
   function toScreen(position: Coordinate): { x: number; y: number } | null {
     const point = map.project(toLngLat(position));
@@ -337,6 +359,14 @@ function buildEngine(container: HTMLElement, options: MapEngineOptions): MapEngi
       const crowded = !car && parked.some((at) => Math.hypot(at.x - point.x, at.y - point.y) < CAR_PIXELS);
       extras.set(box.id, crowded ? CROWDED_LABEL_EXTRA : extra);
       boxes.push({ ...box, width: box.width + extras.get(box.id)!, x: point.x, y: point.y });
+    }
+    for (const [id, element] of pulses) {
+      const stop = scene.stops.find((item) => item.id === id);
+      const point = stop && toScreen(stop.position);
+      element.style.visibility = point ? "visible" : "hidden";
+      if (point) {
+        element.style.transform = `translate(${Math.round(point.x)}px, ${Math.round(point.y)}px)`;
+      }
     }
     const sides = placeLabels(boxes, LABEL_GAP, map.getContainer().clientWidth);
     for (const { id, x, y, width, height } of boxes) {
@@ -472,14 +502,18 @@ function buildEngine(container: HTMLElement, options: MapEngineOptions): MapEngi
       }
       syncCars(next.trains, stale || options.reducedMotion);
       syncLabels(next);
+      syncPulses(next);
       if (JSON.stringify([previous?.lines, previous?.stops]) !== JSON.stringify([next.lines, next.stops])) {
         drawGround();
       }
       if (previous?.key !== next.key) {
         setFollowing(true);
         moveCamera(CAMERA_MS);
-      } else if (next.camera.mode === "follow" && following
-        && JSON.stringify(previous.trains) !== JSON.stringify(next.trains)) {
+      } else if (following && previous.camera.mode !== next.camera.mode) {
+        moveCamera(CAMERA_MS);
+      } else if (following && (next.camera.mode === "follow"
+        ? JSON.stringify(previous.trains) !== JSON.stringify(next.trains)
+        : stepOf(previous) !== stepOf(next))) {
         moveCamera(GLIDE_MS, (t) => t); // in step with the car
       }
       map.triggerRepaint();

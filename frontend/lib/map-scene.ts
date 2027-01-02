@@ -1,6 +1,7 @@
 import { geometryForLiveLeg } from "./geometry";
 import { getLineColor } from "./line-colors";
-import type { Coordinate, LegStation } from "./types";
+import { earlierPath } from "./trains";
+import type { Coordinate, EarlierStop, JourneyLegSnapshot, LegStation } from "./types";
 
 /** Everything a screen wants on the map, as plain data. Panels build it; components/map draws it. */
 export interface MapScene {
@@ -15,6 +16,8 @@ export interface MapScene {
     color: string | "passed" | "ink";
     size: "small" | "large";
     label: boolean;
+    /** Where the rider is standing. */
+    pulse?: boolean;
   }[];
   trains: {
     id: string;
@@ -26,7 +29,28 @@ export interface MapScene {
     selected: boolean;
     quiet: boolean;
   }[];
-  camera: { mode: "fit"; points: Coordinate[] } | { mode: "follow"; trainId: string } | { mode: "city" };
+  /** A new `step` frames the points again, unless the rider has moved the map. */
+  camera: { mode: "fit"; points: Coordinate[]; step?: number | null } | { mode: "follow"; trainId: string } | { mode: "city" };
+}
+
+/** The track to and from the boarding stop, which pulses while the rider waits there. */
+export function platformOverview(leg: JourneyLegSnapshot, before: EarlierStop[], waiting = true): Pick<MapScene, "lines" | "stops"> {
+  const color = getLineColor(leg.line_key);
+  return {
+    lines: [
+      { id: "before", path: earlierPath(leg, before), color },
+      { id: "route", path: geometryForLiveLeg(leg), color },
+    ],
+    stops: [
+      ...before.flatMap((stop, index): MapScene["stops"] => stop.lat === null || stop.lon === null ? [] : [{
+        id: `before-${index - before.length}`, name: stop.name, position: [stop.lat, stop.lon], color, size: "small", label: false,
+      }]),
+      ...leg.stations.map((stop, index): MapScene["stops"][number] => ({
+        id: String(index), name: stop.name, position: [stop.lat, stop.lon], color,
+        size: index === 0 ? "large" : "small", label: index === 0, pulse: waiting && index === 0,
+      })),
+    ],
+  };
 }
 
 interface OverviewLeg {

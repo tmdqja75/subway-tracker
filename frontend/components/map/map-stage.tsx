@@ -73,10 +73,12 @@ export function MapStage(props: MapStageProps) {
   useEffect(() => engineRef.current?.setInset(inset), [inset.left, inset.bottom]);
   useEffect(() => engineRef.current?.setScene(scene), [scene]);
 
+  const tracking = scene.camera.mode === "follow" || (scene.camera.mode === "fit" && scene.camera.step !== undefined);
+
   return (
     <div className="map-stage" data-failed={failed || undefined}>
       <div className="map-stage__canvas" ref={containerRef} />
-      {!failed && !following && scene.camera.mode === "follow" ? (
+      {!failed && !following && tracking ? (
         <button
           aria-label="내 열차로 돌아가기"
           className="round-button map-stage__locate"
